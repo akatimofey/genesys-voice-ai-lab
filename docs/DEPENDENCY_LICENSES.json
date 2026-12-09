@@ -1,0 +1,250 @@
+{
+  "discovery_date": "2026-12-09",
+  "source": "installed wheel metadata in Python 3.12.16 with uv.lock",
+  "packages": [
+    {
+      "name": "anyio",
+      "version": "4.16.0",
+      "group": "runtime",
+      "license_expression": "MIT",
+      "license_classifiers": [],
+      "wheel_notice_files": [
+        "anyio-4.16.0.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "attrs",
+      "version": "26.1.0",
+      "group": "runtime",
+      "license_expression": "MIT",
+      "license_classifiers": [],
+      "wheel_notice_files": [
+        "attrs-26.1.0.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "certifi",
+      "version": "2026.11.20",
+      "group": "runtime",
+      "license_expression": null,
+      "license_classifiers": [
+        "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)"
+      ],
+      "wheel_notice_files": [
+        "certifi-2026.11.20.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "colorama",
+      "version": "0.4.6",
+      "group": "developer",
+      "license_expression": null,
+      "license_classifiers": [
+        "License :: OSI Approved :: BSD License"
+      ],
+      "wheel_notice_files": [
+        "colorama-0.4.6.dist-info/licenses/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "h11",
+      "version": "0.16.0",
+      "group": "runtime",
+      "license_expression": null,
+      "license_classifiers": [
+        "License :: OSI Approved :: MIT License"
+      ],
+      "wheel_notice_files": [
+        "h11-0.16.0.dist-info/licenses/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "httpcore",
+      "version": "1.0.9",
+      "group": "runtime",
+      "license_expression": "BSD-3-Clause",
+      "license_classifiers": [
+        "License :: OSI Approved :: BSD License"
+      ],
+      "wheel_notice_files": [
+        "httpcore-1.0.9.dist-info/licenses/LICENSE.md"
+      ]
+    },
+    {
+      "name": "httpx",
+      "version": "0.29.0",
+      "group": "runtime",
+      "license_expression": "BSD-3-Clause",
+      "license_classifiers": [
+        "License :: OSI Approved :: BSD License"
+      ],
+      "wheel_notice_files": [
+        "httpx-0.29.0.dist-info/licenses/LICENSE.md"
+      ]
+    },
+    {
+      "name": "idna",
+      "version": "3.21",
+      "group": "runtime",
+      "license_expression": "BSD-3-Clause",
+      "license_classifiers": [],
+      "wheel_notice_files": [
+        "idna-3.21.dist-info/licenses/LICENSE.md"
+      ]
+    },
+    {
+      "name": "iniconfig",
+      "version": "2.3.1",
+      "group": "developer",
+      "license_expression": "MIT",
+      "license_classifiers": [],
+      "wheel_notice_files": [
+        "iniconfig-2.3.1.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "jsonschema",
+      "version": "4.26.0",
+      "group": "runtime",
+      "license_expression": "MIT",
+      "license_classifiers": [],
+      "wheel_notice_files": [
+        "jsonschema-4.26.0.dist-info/licenses/COPYING"
+      ]
+    },
+    {
+      "name": "jsonschema-specifications",
+      "version": "2025.9.1",
+      "group": "runtime",
+      "license_expression": "MIT",
+      "license_classifiers": [],
+      "wheel_notice_files": [
+        "jsonschema_specifications-2025.9.1.dist-info/licenses/COPYING"
+      ]
+    },
+    {
+      "name": "numpy",
+      "version": "2.5.5",
+      "group": "runtime",
+      "license_expression": "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+      "license_classifiers": [],
+      "wheel_notice_files": [
+        "numpy-2.5.5.dist-info/licenses/LICENSE.txt",
+        "numpy-2.5.5.dist-info/licenses/numpy/_core/include/numpy/libdivide/LICENSE.txt",
+        "numpy-2.5.5.dist-info/licenses/numpy/_core/src/common/pythoncapi-compat/COPYING",
+        "numpy-2.5.5.dist-info/licenses/numpy/_core/src/highway/LICENSE",
+        "numpy-2.5.5.dist-info/licenses/numpy/_core/src/multiarray/dragon4_LICENSE.txt",
+        "numpy-2.5.5.dist-info/licenses/numpy/_core/src/npysort/x86-simd-sort/LICENSE.md",
+        "numpy-2.5.5.dist-info/licenses/numpy/_core/src/umath/svml/LICENSE",
+        "numpy-2.5.5.dist-info/licenses/numpy/fft/pocketfft/LICENSE.md",
+        "numpy-2.5.5.dist-info/licenses/numpy/linalg/lapack_lite/LICENSE.txt",
+        "numpy-2.5.5.dist-info/licenses/numpy/ma/LICENSE",
+        "numpy-2.5.5.dist-info/licenses/numpy/random/LICENSE.md",
+        "numpy-2.5.5.dist-info/licenses/numpy/random/src/distributions/LICENSE.md",
+        "numpy-2.5.5.dist-info/licenses/numpy/random/src/mt19937/LICENSE.md",
+        "numpy-2.5.5.dist-info/licenses/numpy/random/src/pcg64/LICENSE.md",
+        "numpy-2.5.5.dist-info/licenses/numpy/random/src/philox/LICENSE.md",
+        "numpy-2.5.5.dist-info/licenses/numpy/random/src/sfc64/LICENSE.md",
+        "numpy-2.5.5.dist-info/licenses/numpy/random/src/splitmix64/LICENSE.md"
+      ]
+    },
+    {
+      "name": "packaging",
+      "version": "26.4",
+      "group": "developer",
+      "license_expression": "Apache-2.0 OR BSD-2-Clause",
+      "license_classifiers": [],
+      "wheel_notice_files": [
+        "packaging-26.4.dist-info/licenses/LICENSE",
+        "packaging-26.4.dist-info/licenses/LICENSE.APACHE",
+        "packaging-26.4.dist-info/licenses/LICENSE.BSD"
+      ]
+    },
+    {
+      "name": "pluggy",
+      "version": "1.7.0",
+      "group": "developer",
+      "license_expression": null,
+      "license_classifiers": [
+        "License :: OSI Approved :: MIT License"
+      ],
+      "wheel_notice_files": [
+        "pluggy-1.7.0.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "Pygments",
+      "version": "2.21.0",
+      "group": "developer",
+      "license_expression": "BSD-2-Clause",
+      "license_classifiers": [],
+      "wheel_notice_files": [
+        "pygments-2.21.0.dist-info/licenses/AUTHORS",
+        "pygments-2.21.0.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "pytest",
+      "version": "9.2.0",
+      "group": "developer",
+      "license_expression": "MIT",
+      "license_classifiers": [],
+      "wheel_notice_files": [
+        "pytest-9.2.0.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "referencing",
+      "version": "0.37.0",
+      "group": "runtime",
+      "license_expression": "MIT",
+      "license_classifiers": [],
+      "wheel_notice_files": [
+        "referencing-0.37.0.dist-info/licenses/COPYING"
+      ]
+    },
+    {
+      "name": "rpds-py",
+      "version": "2026.9.1",
+      "group": "runtime",
+      "license_expression": "MIT",
+      "license_classifiers": [],
+      "wheel_notice_files": [
+        "rpds_py-2026.9.1.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "soxr",
+      "version": "1.2.0",
+      "group": "runtime",
+      "license_expression": "LGPL-2.1-or-later",
+      "license_classifiers": [],
+      "wheel_notice_files": [
+        "soxr-1.2.0.dist-info/licenses/COPYING.LGPL",
+        "soxr-1.2.0.dist-info/licenses/LICENSE-PFFFT.txt",
+        "soxr-1.2.0.dist-info/licenses/LICENSE-libsoxr.txt",
+        "soxr-1.2.0.dist-info/licenses/LICENSE.txt"
+      ]
+    },
+    {
+      "name": "typing_extensions",
+      "version": "4.16.0",
+      "group": "runtime",
+      "license_expression": "PSF-2.0",
+      "license_classifiers": [],
+      "wheel_notice_files": [
+        "typing_extensions-4.16.0.dist-info/licenses/LICENSE"
+      ]
+    },
+    {
+      "name": "websockets",
+      "version": "17.4",
+      "group": "runtime",
+      "license_expression": "BSD-3-Clause",
+      "license_classifiers": [],
+      "wheel_notice_files": [
+        "websockets-17.4.dist-info/licenses/LICENSE"
+      ]
+    }
+  ]
+}

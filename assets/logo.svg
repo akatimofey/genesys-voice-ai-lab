@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title description">
+  <title id="title">Genesys Voice AI Lab mark</title>
+  <desc id="description">A waveform spans two endpoints on a dark square.</desc>
+  <defs>
+    <linearGradient id="signal" x1="20" y1="64" x2="108" y2="64" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#75F3C8"/>
+      <stop offset="1" stop-color="#7FC3FF"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="126" height="126" rx="26" fill="#101D2E" stroke="#30455F" stroke-width="2"/>
+  <path d="M27 64h12l10-17 13 34 14-44 12 27h13" fill="none" stroke="url(#signal)" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"/>
+  <circle cx="23" cy="64" r="4" fill="#75F3C8"/>
+  <circle cx="105" cy="64" r="4" fill="#7FC3FF"/>
+</svg>
