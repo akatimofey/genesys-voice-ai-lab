@@ -299,6 +299,30 @@ class AdditionalProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(socket.sent[-1]["item"]["type"], "force_message")
         await events.aclose()
 
+    async def test_grok_native_web_search_requires_explicit_domain_allowlist(self):
+        profiles = (
+            ({}, []),
+            ({"grok_web_search_domains": ["example.com", "Docs.Example.org"]},
+             [{"type": "web_search", "allowed_domains": ["example.com", "docs.example.org"]}]),
+        )
+        for options, expected in profiles:
+            with self.subTest(options=options):
+                socket = FixtureSocket()
+                socket.reply({"type": "session.updated", "session": paired_format()})
+                provider = GrokVoiceProvider(connector=socket.connect)
+                self.addAsyncCleanup(provider.close)
+                await provider.start(profile("grok", "grok-voice-3.0", "eve", options=options), ())
+                self.assertEqual(socket.sent[0]["session"]["tools"], expected)
+
+        for domains in ([], ["https://example.com/search"], ["192.0.2.1"], ["example.com"] * 6):
+            with self.subTest(domains=domains):
+                socket = FixtureSocket()
+                provider = GrokVoiceProvider(connector=socket.connect)
+                config = profile("grok", "grok-voice-3.0", "eve", options={"grok_web_search_domains": domains})
+                with self.assertRaisesRegex(ProviderError, "^provider_configuration$"):
+                    await provider.start(config, ())
+                self.assertIsNone(socket.connection)
+
     def test_exact_provider_selection(self):
         expected = (
             ("openai", "gpt-realtime-2.1", OpenAIRealtimeProvider),

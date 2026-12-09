@@ -63,3 +63,10 @@ def test_gpt_live_backend_requires_explicit_external_profile(example):
     permitted += 'api_key_file = "key"\ngpt_live_reasoning_effort = "low"\n'
     path.write_text(permitted, encoding="utf-8")
     assert next(iter(load_config(path).route_profiles.values())).options["gpt_live_backend_model"] == "gpt-6-luna"
+
+
+def test_local_profile_rejects_web_search(example):
+    path, source = example
+    path.write_text(source + '\ngrok_web_search_domains = ["example.com"]\n', encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_config(path)

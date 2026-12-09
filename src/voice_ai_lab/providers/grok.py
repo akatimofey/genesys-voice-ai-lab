@@ -1,5 +1,6 @@
 """Grok Voice using the documented server WebSocket extensions."""
 
+import re
 from urllib.parse import urlencode
 
 from ..contracts import ProviderConfig, ProviderError, ToolCall, ToolSpec
@@ -7,6 +8,19 @@ from ._transport import auth_header, voice_instructions
 from .openai_realtime import PCMU, OpenAIRealtimeProvider, function_tools, require_paired_format
 
 SUPPORTED_MODELS = frozenset({"grok-voice-3.0"})
+_DOMAIN = re.compile(
+    r"(?=.{1,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
+    r"[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?",
+    re.ASCII | re.IGNORECASE,
+)
+
+
+def validate_web_search_domains(value: object) -> list[str]:
+    if not isinstance(value, (list, tuple)) or not 1 <= len(value) <= 5:
+        raise ProviderError("provider_configuration")
+    if any(not isinstance(domain, str) or not _DOMAIN.fullmatch(domain) for domain in value):
+        raise ProviderError("provider_configuration")
+    return [domain.lower() for domain in value]
 
 
 class GrokVoiceProvider(OpenAIRealtimeProvider):
@@ -36,12 +50,16 @@ class GrokVoiceProvider(OpenAIRealtimeProvider):
                 raise ProviderError("provider_configuration")
             audio_input["transcription"] = {"language_hint": config.language, "keyterms": keyterms}
         self._tools = frozenset(tool.name for tool in tools)
+        session_tools = function_tools(tools)
+        if "grok_web_search_domains" in config.options:
+            domains = validate_web_search_domains(config.options["grok_web_search_domains"])
+            session_tools.append({"type": "web_search", "allowed_domains": domains})
         session = {
             "instructions": voice_instructions(config),
             "voice": config.voice,
             "turn_detection": {"type": "server_vad"},
             "audio": {"input": audio_input, "output": {"format": PCMU}},
-            "tools": function_tools(tools),
+            "tools": session_tools,
             "resumption": {"enabled": False},
         }
         await self._connect(f"wss://api.x.ai/v1/realtime?{urlencode(query)}", auth_header(config.api_key))

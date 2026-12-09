@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from .contracts import ProviderConfig
+from .contracts import ProviderConfig, ProviderError
 
 
 PROFILES = {
@@ -126,6 +126,7 @@ def load_config(path: Path) -> RuntimeConfig:
         "agent_name", "company_name", "success_prompt", "escalation_prompt", "max_output_tokens", "turn_detection",
         "temperature", "grok_reasoning_effort", "grok_keyterms", "elevenlabs_codec", "summary_instructions",
         "gpt_live_backend_model", "gpt_live_reasoning_effort",
+        "grok_web_search_domains",
     })
     vendor = _text(provider, "vendor", 32)
     model = _text(provider, "model", 80)
@@ -149,6 +150,15 @@ def load_config(path: Path) -> RuntimeConfig:
     for key in extra_text:
         if key in provider:
             options[key] = _text(provider, key, 256)
+    if "grok_web_search_domains" in provider:
+        if mode != "multi_provider" or vendor != "grok":
+            raise ValueError("unsupported_web_search_profile")
+        from .providers.grok import validate_web_search_domains
+
+        try:
+            options["grok_web_search_domains"] = validate_web_search_domains(provider["grok_web_search_domains"])
+        except ProviderError:
+            raise ValueError("unsupported_web_search_domains") from None
     if "temperature" in provider:
         temperature = provider["temperature"]
         if type(temperature) not in (int, float) or not 0 <= temperature <= 2:
