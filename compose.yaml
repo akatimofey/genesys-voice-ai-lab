@@ -1,0 +1,47 @@
+services:
+  bridge:
+    image: ${LAB_IMAGE:-genesys-voice-ai-lab:0.1.0-alpha.1}
+    build:
+      context: .
+    init: true
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 1.5
+    mem_limit: 1536m
+    pids_limit: 128
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - type: bind
+        source: ${LAB_STATE_DIR:-./local-operator/runtime}/active.toml
+        target: /etc/voice-ai-lab/active.toml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LAB_STATE_DIR:-./local-operator/runtime}/secrets
+        target: /run/secrets
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2).close()"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 12s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  default:
+    internal: true

@@ -1,0 +1,37 @@
+name: Bug report
+description: Report a functional issue with a synthetic example
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use only synthetic examples and sanitized evidence. Keep credentials, real call data, tenant identifiers and deployment details out of GitHub. Use the private channel in SECURITY.md for vulnerabilities.
+  - type: input
+    id: version
+    attributes:
+      label: Affected version or commit
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Environment
+      options:
+        - LOCAL
+        - Authorized DEV Sandbox
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Observed and expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: synthetic_steps
+    attributes:
+      label: Steps using synthetic data
+      description: Include the adapter or connector phase when relevant.
+    validations:
+      required: true

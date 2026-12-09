@@ -1,0 +1,8 @@
+# Use only after DEV network and provider approvals.
+services:
+  bridge:
+    command: [--config, /etc/voice-ai-lab/active.toml, --bind, 0.0.0.0, --enable-external]
+
+networks:
+  default:
+    internal: false
