@@ -1,12 +1,15 @@
 """Gemini Developer API Live over the v1beta WebSocket."""
 
+import asyncio
 from collections.abc import AsyncIterator
 
 from ..audio import MAX_AUDIO_BYTES as MAX_PCM_BYTES, StreamingResampler, pcm16_to_pcmu, pcmu_to_pcm16
 from ..contracts import Audio, ProviderConfig, ProviderError, SpeechStarted, ToolCall, ToolSpec, TurnDone, Usage
+from . import provider_family
 from ._transport import (
     MAX_AUDIO_BYTES,
     MAX_TOOL_BYTES,
+    SocketClosed,
     SocketProvider,
     audio_data,
     audio_text,
@@ -52,9 +55,14 @@ class GeminiLiveProvider(SocketProvider):
         self._pending_tools: dict[str, str] = {}
         self._resampler = StreamingResampler(24_000, 8_000)
         self._interrupted = False
+        self._setup: dict = {}
+        self._headers: dict[str, str] = {}
+        self._resume_handle: str | None = None
+        self._resuming = False
+        self._resumed = False
 
     async def _initialize(self, config: ProviderConfig, tools: tuple[ToolSpec, ...]) -> None:
-        if config.model not in SUPPORTED_MODELS or config.turn_detection not in {"native", "server_vad"}:
+        if provider_family(config.vendor, config.model) != "gemini" or config.turn_detection not in {"native", "server_vad"}:
             raise ProviderError("provider_configuration")
         self._tools = frozenset(tool.name for tool in tools)
         generation_config = {
@@ -71,6 +79,10 @@ class GeminiLiveProvider(SocketProvider):
             "realtimeInputConfig": {"activityHandling": "START_OF_ACTIVITY_INTERRUPTS"},
             "systemInstruction": {"parts": [{"text": voice_instructions(config)}]},
         }
+        if config.options.get("vad"):
+            setup["realtimeInputConfig"]["automaticActivityDetection"] = config.options["vad"]
+        if config.options.get("gemini_resume") is True:
+            setup["sessionResumption"] = {}
         if tools:
             setup["tools"] = [{
                 "functionDeclarations": [
@@ -79,19 +91,47 @@ class GeminiLiveProvider(SocketProvider):
                 ],
             }]
         auth_header(config.api_key)
-        await self._connect(_URL, {"x-goog-api-key": config.api_key})
+        self._headers = {"x-goog-api-key": config.api_key}
+        self._setup = setup
+        await self._connect_session(setup)
+
+    async def _connect_session(self, setup: dict) -> None:
+        await self._connect(_URL, self._headers)
         await self._send({"setup": setup})
         reply = await self._receive()
         if not isinstance(reply.get("setupComplete"), dict):
             raise ProviderError("provider_protocol")
 
+    def _can_resume(self) -> bool:
+        return bool(self._resume_handle and not self._pending_tools and not self._resumed and not self._closing)
+
+    async def _resume(self) -> None:
+        if not self._can_resume():
+            raise ProviderError("provider_unavailable")
+        self._resuming = self._resumed = True
+        try:
+            async with asyncio.timeout(self._startup_timeout):
+                await self._close_socket()
+                await self._connect_session({**self._setup, "sessionResumption": {"handle": self._resume_handle}})
+            self._resampler.reset()
+            self._interrupted = False
+        except TimeoutError:
+            raise ProviderError("provider_timeout") from None
+        finally:
+            self._resume_handle = None
+            self._resuming = False
+
     async def send_audio(self, pcmu: bytes) -> None:
         if not isinstance(pcmu, bytes) or len(pcmu) > MAX_AUDIO_BYTES // 2:
             raise ProviderError("provider_protocol")
-        if pcmu:
-            await self._send({
-                "realtimeInput": {"audio": {"mimeType": "audio/pcm;rate=8000", "data": audio_text(pcmu_to_pcm16(pcmu))}},
-            })
+        if pcmu and not self._resuming:
+            try:
+                await self._send({
+                    "realtimeInput": {"audio": {"mimeType": "audio/pcm;rate=8000", "data": audio_text(pcmu_to_pcm16(pcmu))}},
+                })
+            except SocketClosed as error:
+                if not (error.recoverable and (self._can_resume() or self._resuming)):
+                    raise
 
     async def tool_result(self, call_id: str, name: str, result: dict) -> None:
         if self._pending_tools.get(call_id) != name or not isinstance(result, dict):
@@ -143,9 +183,25 @@ class GeminiLiveProvider(SocketProvider):
 
     async def events(self) -> AsyncIterator[Audio | SpeechStarted | ToolCall | TurnDone | Usage]:
         while not self._closing:
-            event = await self._receive()
+            try:
+                event = await self._receive()
+            except SocketClosed as error:
+                if not error.recoverable:
+                    raise
+                await self._resume()
+                yield TurnDone()
+                continue
+            if "sessionResumptionUpdate" in event and "sessionResumption" in self._setup:
+                update = object_or_empty(event["sessionResumptionUpdate"])
+                handle = update.get("newHandle")
+                self._resume_handle = handle if (
+                    update.get("resumable") is True and not self._pending_tools
+                    and isinstance(handle, str) and 0 < len(handle) <= 4096 and handle.isascii() and handle.isprintable()
+                ) else None
             if "goAway" in event:
-                raise ProviderError("provider_unavailable")
+                await self._resume()
+                yield TurnDone()
+                continue
             content = object_or_empty(event.get("serverContent"))
             if content.get("interrupted") is True:
                 if not self._interrupted:
@@ -162,6 +218,7 @@ class GeminiLiveProvider(SocketProvider):
                 for call_id in cancelled:
                     self._pending_tools.pop(identifier(call_id), None)
             if "toolCall" in event:
+                self._resume_handle = None
                 for call in self._register_tools(object_or_empty(event["toolCall"]).get("functionCalls")):
                     yield call
             usage = _modality_usage(event.get("usageMetadata"))

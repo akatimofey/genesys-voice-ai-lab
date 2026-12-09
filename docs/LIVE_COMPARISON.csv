@@ -1,0 +1,7 @@
+execution_order,profile,scenario,utc_window,archive_sha256,image_id,model,voice,locale,attempts,call_seconds,provider_connect_ms,bridge_first_audio_ms,caller_response_ms,naturalness_1_to_5,conversation_quality_1_to_5,understanding_1_to_5,turn_taking_1_to_5,barge_in_1_to_5,multilingual_1_to_5,function_result,data_action_result,mcp_result,completion_result,escalation_result,summary_result,usage_value_and_unit,approx_cost,currency,price_source_date,stability,cleanup,notes
+1,openai,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+2,elevenlabs,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+3,gpt-live,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+4,gemini,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+5,grok,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+6,phonic,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,

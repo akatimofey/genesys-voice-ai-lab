@@ -4,11 +4,13 @@ import json
 import re
 from copy import deepcopy
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Mapping
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
+from ..configuration import read_secret_file
 from ..contracts import ToolSpec
 
 ARGUMENT_BYTES = 4096
@@ -66,7 +68,19 @@ def section(config: Mapping, key: str) -> dict | None:
 
 
 def load_secret(entry: dict, key: str, environ: Mapping[str, str]) -> str:
-    name = match_string(entry.get(key), ENV_NAME, "invalid_tool_config")
+    env_key, file_key = f"{key}_env", f"{key}_file"
+    if file_key in entry:
+        path = entry[file_key]
+        if env_key in entry or not isinstance(path, str) or not 1 <= len(path) <= 1024 or "\0" in path:
+            raise ToolError("invalid_tool_config")
+        candidate = Path(path)
+        if not candidate.is_absolute():
+            raise ToolError("invalid_tool_config")
+        try:
+            return read_secret_file(candidate)
+        except ValueError:
+            raise ToolError("tool_credential_unavailable") from None
+    name = match_string(entry.get(env_key), ENV_NAME, "invalid_tool_config")
     secret = environ.get(name)
     if not isinstance(secret, str) or not 1 <= len(secret) <= 4096:
         raise ToolError("tool_credential_unavailable")

@@ -4,12 +4,12 @@
 
 ## Обзор
 
-Лаборатория подключает Genesys Cloud CX Audio Connector к голосовым провайдерам реального времени через один сервис Python. Начните с синтетического провайдера в режиме LOCAL. Для первого разрешённого звонка используйте профиль OpenAI DEV Sandbox, после чего проверяйте остальных провайдеров по отдельности.
+Независимая экспериментальная лаборатория для инженеров Genesys Cloud CX. Один Python-сервис и Docker-образ поддерживают шесть голосовых адаптеров для синтетических звонков в Sandbox. Production-квалификация относится к отдельному этапу. Первые приоритеты DEV — OpenAI Realtime и ElevenLabs Realtime.
 
 ## Возможности и провайдеры
 
 - AudioHook обрабатывает подписанные WebSocket-подключения и проверки активации, поддерживает PCMU 8 кГц, двусторонний поток, паузу, возобновление, прерывание воспроизведения и закрытие сессии.
-- В проекте есть адаптеры OpenAI Realtime, OpenAI GPT-Live, ElevenLabs Realtime, Google Gemini Live и xAI Grok Voice. Вызов функций, прерывание, аудиоформаты и показатели использования зависят от адаптера. Основное подключение GPT-Live поддерживает голосовой поток и измеренные секунды голоса. Каталог функций лаборатории для него недоступен.
+- OpenAI Realtime, ElevenLabs Realtime, OpenAI GPT-Live, Google Gemini Live, xAI Grok Voice, Phonic AI. [Provider capabilities](../PROVIDER_CAPABILITIES.md)
 - OpenAI Realtime выбран первым кандидатом для DEV. В этом профиле выключены Data Actions, MCP и сводки разговора. Мультипровайдерный профиль позволяет отдельно включать одобренные функции и поддерживаемые сводки. [Интеграции инструментов](../TOOL_INTEGRATIONS.md)
 
 ## Архитектура
@@ -22,7 +22,7 @@
 
 ~~~powershell
 uv sync --locked
-./scripts/New-LocalFixture.ps1
+./scripts/New-LocalFixture.ps1 -Unified
 $env:PYTHONPATH = 'src'
 ./.venv/Scripts/python -m voice_ai_lab --config .tools/local-smoke/host.toml
 ~~~
@@ -31,7 +31,7 @@ $env:PYTHONPATH = 'src'
 
 ~~~bash
 uv sync --locked
-pwsh -NoProfile -File ./scripts/New-LocalFixture.ps1
+pwsh -NoProfile -File ./scripts/New-LocalFixture.ps1 -Unified
 PYTHONPATH=src uv run --locked python -m voice_ai_lab --config .tools/local-smoke/host.toml
 ~~~
 
@@ -39,7 +39,7 @@ PYTHONPATH=src uv run --locked python -m voice_ai_lab --config .tools/local-smok
 
 ## Конфигурация
 
-Скопируйте пример нужного окружения в каталог оператора. Используйте [конфигурацию LOCAL](../../config/local.example.toml) или [конфигурацию OpenAI DEV](../../config/openai-dev.example.toml). Укажите разрешённые значения authority, ID организации, точный маршрут, локаль и профиль провайдера. Храните реальные ключи в одобренном хранилище и указывайте пути к файлам секретов с доступом только на чтение. В LOCAL используйте сгенерированные синтетические файлы. Для проверки настроек добавьте `--check-config` к команде запуска на хосте. Сеть, подписанные запросы и доступ к провайдеру проверяются отдельно.
+Для LOCAL сгенерируйте синтетический профиль. Для DEV скопируйте TOML с шестью профилями, добавьте только ключи выбранных провайдеров и проверьте настройки через `--check-config`. Architect переключает профиль между звонками через `AI_PROFILE`. Ключи, адреса и разрешения инструментов задаются на сервере. [LOCAL](../../config/unified-local.example.toml) · [DEV](../../config/multi-provider.example.toml)
 
 ## Развёртывание в Docker
 
@@ -53,13 +53,13 @@ LAB_STATE_DIR="$PWD/.tools/local-smoke" docker compose up --build
 
 ~~~powershell
 docker compose exec -T bridge python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2).status)"
-Get-Content -Raw scripts/synthetic_smoke.py | docker compose exec -T bridge python - --config /etc/voice-ai-lab/active.toml
+Get-Content -Raw scripts/synthetic_smoke.py | docker compose exec -T bridge python - --config /etc/voice-ai-lab/active.toml --all-profiles
 ~~~
 
 На Linux выполните ту же команду проверки состояния, а для тестового скрипта используйте перенаправление стандартного ввода.
 
 ~~~bash
-docker compose exec -T bridge python - --config /etc/voice-ai-lab/active.toml < scripts/synthetic_smoke.py
+docker compose exec -T bridge python - --config /etc/voice-ai-lab/active.toml --all-profiles < scripts/synthetic_smoke.py
 ~~~
 
 Используйте конфигурацию DEV только после утверждения сетевого доступа, расходов провайдера, учётных данных и организации DEV, а также окна тестирования. Сначала укажите одобренный каталог DEV в `LAB_STATE_DIR`.
@@ -72,13 +72,15 @@ docker compose -f compose.yaml -f compose.dev.yaml up --build
 
 ## Интеграция с Architect
 
-Инженер Architect отвечает за сценарий и тестовую маршрутизацию. Для утверждённой интеграции DEV задайте Base Connection URI `wss://<dev-hostname>/audiohook` и Connector ID, соответствующий суффиксу маршрута, например `lab-openai`. Перед публикацией проверьте пути активации и вызова в организации. Используйте подписанные подключения и синтетические данные. Сопоставьте `ESCALATION_REQUIRED` и `ESCALATION_REASON` с переменными типа String. Значение `"true"` ведёт к согласованной ветке передачи, а `"false"` означает штатное завершение. При отсутствии значения или ошибке коннектора используйте утверждённый запасной сценарий. Сопоставляйте `CONVERSATION_DURATION` только для диагностики, поскольку значение отражает длительность полученного аудио в секундах. [Контракт Architect](../ARCHITECT_CONTRACT.md) · [Genesys Call Audio Connector](https://help.genesys.cloud/articles/call-audio-connector-action/)
+Инженер Architect отвечает за сценарий и тестовую маршрутизацию. Для утверждённой интеграции DEV задайте Base Connection URI `wss://<dev-hostname>/audiohook` и Connector ID, соответствующий суффиксу маршрута, например `lab-voice`. Перед публикацией проверьте пути активации и вызова в организации. Используйте подписанные подключения и синтетические данные. Сопоставьте `ESCALATION_REQUIRED` и `ESCALATION_REASON` с переменными типа String. Значение `"true"` ведёт к согласованной ветке передачи, а `"false"` означает штатное завершение. При отсутствии значения или ошибке коннектора используйте утверждённый запасной сценарий. Сопоставляйте `CONVERSATION_DURATION` только для диагностики, поскольку значение отражает длительность полученного аудио в секундах. [Контракт Architect](../ARCHITECT_QUICKSTART.md) · [Genesys Call Audio Connector](https://help.genesys.cloud/articles/call-audio-connector-action/)
 
 ## Безопасность
 
 Используйте синтетическое аудио и значения. До подключения провайдера сервис проверяет подпись, идентификаторы организации и сессии, временные метки и nonce. Храните учётные данные Audio Connector отдельно от ключей провайдера и Data Actions. Первый тестовый звонок проводите с выключенными внешними инструментами и дополнительными запросами к модели. Ограничивайте телеметрию, исключайте из неё содержимое звонков и защищайте журналы оператора и файлы секретов. [Аудит безопасности](../SECURITY_AUDIT.md)
 
 ## Диагностика
+
+Если отдельный профиль недоступен, проверьте `unavailable_profiles`, права чтения его ключа и совпадение `AI_PROFILE`. Режим `debug = true` показывает время подключения, первого аудио, вызовов инструментов и завершения без содержимого звонка.
 
 | Симптом | Что проверить |
 | --- | --- |
@@ -89,4 +91,4 @@ docker compose -f compose.yaml -f compose.dev.yaml up --build
 
 ## Ограничения
 
-Это альфа-кандидат для лаборатории. Тесты LOCAL используют синтетическое аудио, имитации провайдеров и MCP-сервер на loopback. Реальная активация в организации и совместимость голосового потока, опубликованная входная точка, права учётных записей провайдеров и работа контейнера требуют отдельных проверок. Для некоторых функций провайдеров отсутствует совместимый транспорт или показатель использования. Недоступные показатели пропускаются. Для публичного распространения владелец подтверждает происхождение кода и выбирает лицензию.
+LOCAL-проверки используют синтетические звонки и тестовые транспорты. Активация Genesys, доступ к моделям, качество аудио и стоимость требуют отдельной DEV-проверки. [DEV](../LIVE_COMPARISON.md) · [Release](../RELEASE_NOTES.md)

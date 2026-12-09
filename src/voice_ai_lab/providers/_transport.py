@@ -8,6 +8,8 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, Protocol
 
+from websockets.exceptions import ConnectionClosed
+
 from ..contracts import Provider, ProviderConfig, ProviderError, ToolSpec
 
 MAX_MESSAGE_BYTES = 256 * 1024
@@ -20,6 +22,15 @@ class Socket(Protocol):
     async def send(self, message: str) -> None: ...
     async def recv(self) -> str | bytes: ...
     async def close(self) -> None: ...
+
+
+class SocketClosed(ProviderError):
+    def __init__(self, error: ConnectionClosed) -> None:
+        super().__init__("provider_unavailable")
+        close = error.rcvd
+        self.recoverable = close is None or close.code in (1006, 1012) or (
+            close.code == 1001 and close.reason == "restarting"
+        )
 
 
 Connector = Callable[[str, Mapping[str, str]], Awaitable[Socket]]
@@ -193,6 +204,8 @@ class SocketProvider(Provider):
             raise
         except TimeoutError:
             raise ProviderError("provider_timeout") from None
+        except ConnectionClosed as error:
+            raise SocketClosed(error) from None
         except Exception:
             raise ProviderError("provider_unavailable") from None
 
@@ -202,6 +215,8 @@ class SocketProvider(Provider):
             raise ProviderError("provider_unavailable")
         try:
             message = await socket.recv()
+        except ConnectionClosed as error:
+            raise SocketClosed(error) from None
         except Exception:
             raise ProviderError("provider_unavailable") from None
         if not self.allow_binary_json and isinstance(message, bytes):

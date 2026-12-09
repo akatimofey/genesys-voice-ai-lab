@@ -1,5 +1,7 @@
 # Architect integration contract
 
+For deployment and per-call selection in the unified candidate, use the [current Architect handoff](ARCHITECT_QUICKSTART.md). The design below records the original first-call proposal and its routing contract.
+
 Status **Proposed for review** · 2026-12-09 · DEV Sandbox, EU Ireland (`mypurecloud.ie`, `eu-west-1`). The middleware team owns the endpoint, configuration and security evidence. The Architect engineer owns the flow, prompts used after the action, queue and test-number routing. The owner approves activation, publishing and the test window. [Genesys region reference](https://help.genesys.cloud/articles/aws-regions-for-genesys-cloud-deployment/)
 
 ## Audio Connector integration

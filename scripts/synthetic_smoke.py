@@ -40,7 +40,7 @@ def signed_headers(settings, path, session_id):
     return headers
 
 
-async def run_case(settings, case):
+async def run_case(settings, case, profile=None):
     path = next(iter(settings.route_profiles)) if case != "probe" else settings.probe_paths[0]
     url = f"ws://{settings.authority}{path}"
     session_id = uuid4()
@@ -68,7 +68,7 @@ async def run_case(settings, case):
         if case == "probe":
             opening["supportedLanguages"] = True
         else:
-            opening["inputVariables"] = {"AI_VENDOR": "openai"}
+            opening["inputVariables"] = {"AI_PROFILE": profile} if profile is not None else {"AI_VENDOR": "openai"}
         await send("open", opening)
         opened = await receive("opened")
         assert opened["media"] == [MEDIA]
@@ -93,7 +93,7 @@ async def run_case(settings, case):
         await receive("closed")
 
 
-async def smoke(settings):
+async def smoke(settings, all_profiles=False):
     route = next(iter(settings.route_profiles))
     try:
         async with connect(f"ws://{settings.authority}{route}", proxy=None):
@@ -104,13 +104,19 @@ async def smoke(settings):
     for case in ("probe", "resolved", "escalation", "failure"):
         await run_case(settings, case)
         print(f"PASS {case}")
+    if all_profiles:
+        assert len(settings.profiles) == 6
+        for name in settings.profiles:
+            await run_case(settings, "resolved", name)
+            print(f"PASS profile {name}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--all-profiles", action="store_true", help="Exercise all six named synthetic profiles.")
     args = parser.parse_args()
     config = load_config(args.config)
     if config.mode != "local_fake" or not config.probe_paths:
         raise SystemExit("Synthetic smoke requires the LOCAL fake profile including its probe route.")
-    asyncio.run(smoke(config))
+    asyncio.run(smoke(config, args.all_profiles))

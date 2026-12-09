@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([Parameter(Mandatory)][ValidateSet('OpenAI','Full','DeployOpenAI','DeployFull')][string]$Kind)
+param([Parameter(Mandatory)][ValidateSet('OpenAI','Full','DeployOpenAI','DeployFull','Security','DeployOpenAIReviewed','UnifiedDeploy','UnifiedReview','AlphaReview')][string]$Kind)
 $ErrorActionPreference = 'Stop'
 
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
@@ -9,17 +9,25 @@ $names = @{
     Full = 'Genesys-Voice-AI-Lab_FULL_REVIEW.zip'
     DeployOpenAI = 'Genesys-Voice-AI-Lab_OPENAI_RC_DEPLOY.zip'
     DeployFull = 'Genesys-Voice-AI-Lab_v0.1.0-alpha.1_DEPLOY.zip'
+    Security = 'Genesys-Voice-AI-Lab_SECURITY_REVIEW.zip'
+    DeployOpenAIReviewed = 'Genesys-Voice-AI-Lab_OPENAI_RC_DEPLOY_SECURITY_REVIEW.zip'
+    UnifiedDeploy = 'Genesys-Voice-AI-Lab_UNIFIED_DEPLOY.zip'
+    UnifiedReview = 'Genesys-Voice-AI-Lab_UNIFIED_REVIEW.zip'
+    AlphaReview = 'Genesys-Voice-AI-Lab_GITHUB_ALPHA_REVIEW.zip'
 }
 $allowlist = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'release-allowlist.txt') | Where-Object { $_ -and -not $_.StartsWith('#') }
 $files = [Collections.Generic.SortedDictionary[string,byte[]]]::new([StringComparer]::Ordinal)
 $encoding = [Text.UTF8Encoding]::new($false, $true)
-$mode = if ($Kind.StartsWith('Deploy')) { 'deploy' } else { 'review' }
-$scope = if ($Kind.EndsWith('Full')) { 'full' } else { 'openai' }
+$alpha = $Kind -eq 'AlphaReview'
+$unified = $Kind.StartsWith('Unified') -or $alpha
+$mode = if ($Kind -eq 'Security') { 'security' } elseif ($Kind.StartsWith('Deploy') -or $Kind -eq 'UnifiedDeploy') { 'deploy' } else { 'review' }
+$scope = if ($unified -or $Kind.EndsWith('Full')) { 'full' } else { 'openai' }
 
 foreach ($row in $allowlist) {
     $tags, $name = $row.Split(' ', 2)
     $selectors = $tags.Split(',')
-    if ($mode -notin $selectors -or ('all' -notin $selectors -and $scope -notin $selectors)) { continue }
+    if ($mode -notin $selectors -and -not ($Kind -eq 'UnifiedDeploy' -and 'unifieddeploy' -in $selectors)) { continue }
+    if ($mode -ne 'security' -and 'all' -notin $selectors -and $scope -notin $selectors -and -not ($unified -and 'unified' -in $selectors) -and -not ($alpha -and 'alpha' -in $selectors)) { continue }
     if ($name -notmatch '^(?:[.A-Za-z0-9_-]+/)*[.A-Za-z0-9_-]+$' -or $name -match '(^|/)\.{1,2}(/|$)') {
         throw "Invalid allowlist path: $name"
     }
@@ -52,6 +60,36 @@ $index = @(
     'The OpenAI review evidence is the original local milestone. The full review includes the later regression evidence.',
     'Deployment scope requires the recorded technical and owner gates. No operator credentials or tenant coordinates are included.'
 )
+if ($Kind -eq 'Security') {
+    $index = @(
+        '# Genesys Voice AI Lab security review', '',
+        '- [Owner report in Russian](reports/RELEASE_SECURITY_REVIEW_RU.md)',
+        '- [CVE triage](evidence/CVE_TRIAGE.md) and [full Trivy report](evidence/TRIVY_OPENAI_RC_FULL.json)',
+        '- [Exact OpenAI RC qualification](evidence/OPENAI_RC_READINESS.json)',
+        '- [Source and history audit](evidence/RELEASE_SOURCE_AUDIT.json)',
+        '- [Deployment instructions](docs/DEPLOYMENT_PLAN.md)',
+        '- [Operator runbook in Russian](reports/DEV_OPERATOR_RUNBOOK_RU.md)',
+        '- [Stage 00 deployment design snapshot](docs/STAGE_00_DEPLOYMENT_PLAN.md)'
+    )
+}
+if ($unified) {
+    $index = @(
+        '# Genesys Voice AI Lab unified candidate', '',
+        "Scope $Kind · v0.1.0-alpha.1", '',
+        '- [Install, activate, update and roll back](docs/DEPLOYMENT_PLAN.md)',
+        '- [Architect handoff](docs/ARCHITECT_QUICKSTART.md)',
+        '- [Profiles and capabilities](docs/PROVIDER_CAPABILITIES.md)',
+        '- [Release notes and known lab limitations](docs/RELEASE_NOTES.md)'
+    )
+    if ($Kind -eq 'UnifiedReview' -or $alpha) {
+        $index += '- [Regression and exact deployment qualification](evidence/UNIFIED_QUALIFICATION.json)',
+            '- [Full unified image scan](evidence/UNIFIED_TRIVY_FULL.json)',
+            '- [Functional parity](docs/FEATURE_PARITY_MATRIX.md)'
+    }
+    if ($alpha) {
+        $index += '- [GitHub alpha owner report](reports/GITHUB_ALPHA_RELEASE_RU.md)'
+    }
+}
 $files.Add('REVIEW_INDEX.md', $encoding.GetBytes(($index -join "`n") + "`n"))
 $inventory = foreach ($file in $files.GetEnumerator()) {
     [ordered]@{ path = $file.Key; bytes = $file.Value.Length; sha256 = (Digest $file.Value) }

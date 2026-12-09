@@ -1,31 +1,43 @@
 """Provider selection for exact, server-configured model profiles."""
 
+import re
+
 from ..contracts import Provider, ProviderError
 
 
-def create_provider(vendor: str, model: str) -> Provider:
-    if vendor == "openai":
-        from .openai_realtime import SUPPORTED_MODELS, OpenAIRealtimeProvider
+_MODEL_FAMILIES = {
+    "openai": (("openai_realtime", r"gpt-realtime(?:-[a-zA-Z0-9._-]+)?"),
+               ("gpt_live", r"gpt-live(?:-[a-zA-Z0-9._-]+)?")),
+    "elevenlabs": (("elevenlabs", r"eleven_realtime(?:_[a-zA-Z0-9._-]+)?"),),
+    "gemini": (("gemini", r"gemini-(?:[a-zA-Z0-9._]+-)*live(?:-[a-zA-Z0-9._-]+)?"),),
+    "grok": (("grok", r"grok-voice(?:-[a-zA-Z0-9._-]+)?"),),
+    "phonic": (("phonic", r"phonic-[a-zA-Z0-9._-]+"),),
+}
 
-        if model in SUPPORTED_MODELS:
-            return OpenAIRealtimeProvider()
-        if model == "gpt-live-1.1":
-            from .gpt_live import GPTLiveProvider
 
-            return GPTLiveProvider()
-    elif vendor == "elevenlabs":
-        from .elevenlabs import SUPPORTED_MODELS, ElevenLabsProvider
+def provider_family(vendor: str, model: str) -> str | None:
+    if not isinstance(vendor, str) or not isinstance(model, str) or len(model) > 80:
+        return None
+    return next((family for family, pattern in _MODEL_FAMILIES.get(vendor, ())
+                 if re.fullmatch(pattern, model)), None)
 
-        if model in SUPPORTED_MODELS:
-            return ElevenLabsProvider()
-    elif vendor == "gemini":
-        from .gemini import SUPPORTED_MODELS, GeminiLiveProvider
 
-        if model in SUPPORTED_MODELS:
-            return GeminiLiveProvider()
-    elif vendor == "grok":
-        from .grok import SUPPORTED_MODELS, GrokVoiceProvider
-
-        if model in SUPPORTED_MODELS:
-            return GrokVoiceProvider()
+def create_provider(vendor: str, model: str, *, configured: bool = False) -> Provider:
+    match provider_family(vendor, model):
+        case "openai_realtime":
+            from .openai_realtime import SUPPORTED_MODELS, OpenAIRealtimeProvider as Adapter
+        case "gpt_live":
+            from .gpt_live import SUPPORTED_MODELS, GPTLiveProvider as Adapter
+        case "elevenlabs":
+            from .elevenlabs import SUPPORTED_MODELS, ElevenLabsProvider as Adapter
+        case "gemini":
+            from .gemini import SUPPORTED_MODELS, GeminiLiveProvider as Adapter
+        case "grok":
+            from .grok import SUPPORTED_MODELS, GrokVoiceProvider as Adapter
+        case "phonic":
+            from .phonic import SUPPORTED_MODELS, PhonicProvider as Adapter
+        case _:
+            raise ProviderError("provider_configuration")
+    if configured or model in SUPPORTED_MODELS:
+        return Adapter()
     raise ProviderError("provider_configuration")

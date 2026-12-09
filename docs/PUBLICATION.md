@@ -1,17 +1,17 @@
 # GitHub publication
 
-The proposed repository is `akatimofey/genesys-voice-ai-lab`, with first tag `v0.1.0-alpha.1`. The 2026-12-09 read-only preflight verified GitHub CLI authentication for `akatimofey`. The authenticated lookup for the exact repository returned HTTP 404. Recheck before creation, since GitHub can also return 404 for a repository the account cannot access.
+The proposed repository is `akatimofey/genesys-voice-ai-lab`, with first tag `v0.1.0-alpha.1` and description “Self-hosted multi-provider speech-to-speech experimentation lab for Genesys Cloud CX engineers.” The previous read-only preflight found the CLI authenticated and the target lookup returned HTTP 404. Recheck after the owner approves publication.
 
 ## Owner gates
 
-1. Review provenance and select a license. Apache-2.0 is a candidate for owner review. Add the owner's approved license text to the release checkout before staging. [Provenance](PROVENANCE.md)
+1. Record owner approval of release rights, Apache-2.0 and attribution. Include `LICENSE` and `NOTICE` in the checked publication tree. [Provenance](PROVENANCE.md)
 2. Approve an exact public file list and review all commits and blobs reachable from the outgoing branch and tag. Use a clean publication checkout. Exclude real organization settings, credentials, operator-only material, captures, review archives, raw scan evidence, and upstream source and exports.
 3. Review the locked application dependency scan and the exact built image scan. Record the disposition of any findings. Complete installation, synthetic tests, container qualification and release notes for the commit being published. [Release notes](RELEASE_NOTES.md) · [Test strategy](TEST_STRATEGY.md)
 4. Approve GitHub creation, the initial private push, and the final public visibility and prerelease operations. DEV tenant activation, paid provider traffic and production readiness have separate scopes.
 
 ## Candidate public files
 
-Use the following as a starting point for the owner's file-by-file review. Add the approved license path only once the owner has selected and supplied it. The review ZIP allowlist serves a different audience and may include owner evidence. Operator-only reports, `evidence/`, `PROJECT_STATE.md`, generated bundles and environment files stay in the local review area.
+The owner approved the following 86 paths for the first alpha. Operator-only reports, `evidence/`, `PROJECT_STATE.md`, generated bundles and environment files stay in the local review area.
 
 ~~~text
 .dockerignore
@@ -23,6 +23,8 @@ AGENTS.md
 CHANGELOG.md
 CONTRIBUTING.md
 Dockerfile
+LICENSE
+NOTICE
 README.md
 README.ru.md
 README.uk.md
@@ -36,6 +38,7 @@ compose.yaml
 config/local.example.toml
 config/multi-provider.example.toml
 config/openai-dev.example.toml
+config/unified-local.example.toml
 docs/ARCHITECT_CONTRACT.md
 docs/ARCHITECT_QUICKSTART.md
 docs/ARCHITECTURE.md
@@ -43,6 +46,8 @@ docs/DECISIONS.md
 docs/DEPENDENCY_LICENSES.json
 docs/DEPLOYMENT_PLAN.md
 docs/FEATURE_PARITY_MATRIX.md
+docs/LIVE_COMPARISON.csv
+docs/LIVE_COMPARISON.md
 docs/PROTOCOL_CONFORMANCE.md
 docs/PROVENANCE.md
 docs/PROVIDER_CAPABILITIES.md
@@ -50,6 +55,7 @@ docs/PUBLICATION.md
 docs/RELEASE_NOTES.md
 docs/RISKS.md
 docs/SECURITY_AUDIT.md
+docs/STAGE_00_DEPLOYMENT_PLAN.md
 docs/TEST_STRATEGY.md
 docs/TOOL_INTEGRATIONS.md
 docs/UPSTREAM_AUDIT.md
@@ -82,6 +88,7 @@ src/voice_ai_lab/providers/gemini.py
 src/voice_ai_lab/providers/gpt_live.py
 src/voice_ai_lab/providers/grok.py
 src/voice_ai_lab/providers/openai_realtime.py
+src/voice_ai_lab/providers/phonic.py
 src/voice_ai_lab/security.py
 tests/audiohook_fixtures.py
 tests/test_audio.py
@@ -91,6 +98,7 @@ tests/test_integrations.py
 tests/test_providers.py
 tests/test_providers_additional.py
 tests/test_security.py
+tests/test_unified_providers.py
 uv.lock
 ~~~
 
@@ -123,10 +131,10 @@ Continue only when the login is `akatimofey`, the target is unoccupied, and the 
 The owner runs these commands after the gates pass. Begin with a private repository and the reviewed `main` branch. Add the dedicated `release-github` remote only when that remote name is unused.
 
 ~~~powershell
-gh repo create akatimofey/genesys-voice-ai-lab --private --description "Multi-provider real-time speech-to-speech bridge for Genesys Cloud CX Audio Connector."
+gh repo create akatimofey/genesys-voice-ai-lab --private --description "Self-hosted multi-provider speech-to-speech experimentation lab for Genesys Cloud CX engineers."
 git remote add release-github https://github.com/akatimofey/genesys-voice-ai-lab.git
 git push -u release-github main:main
-gh repo edit akatimofey/genesys-voice-ai-lab --default-branch main --add-topic "genesys-cloud,genesys,audiohook,audio-connector,speech-to-speech,voice-ai,realtime-api,openai,elevenlabs,gemini-live,grok,mcp,python,docker"
+gh repo edit akatimofey/genesys-voice-ai-lab --default-branch main --add-topic "genesys-cloud,genesys,audiohook,speech-to-speech,voice-ai,realtime-api,voice-agents,openai,elevenlabs,gemini-live,grok,phonic,mcp,python,docker"
 gh run list --repo akatimofey/genesys-voice-ai-lab --branch main --workflow ci.yml
 ~~~
 

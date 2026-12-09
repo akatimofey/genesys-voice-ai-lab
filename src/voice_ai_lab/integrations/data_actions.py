@@ -44,7 +44,7 @@ class DataActions:
         transport: httpx.AsyncBaseTransport | None,
     ) -> None:
         reason = "invalid_tool_config"
-        if config.keys() - {"enabled", "region", "client_id_env", "client_secret_env", "tools"}:
+        if config.keys() - {"enabled", "region", "client_id_env", "client_secret_env", "client_id_file", "client_secret_file", "tools"}:
             raise ToolError(reason)
         region = config.get("region")
         if not isinstance(region, str) or region not in _REGION_DOMAINS:
@@ -52,10 +52,10 @@ class DataActions:
         domain = _REGION_DOMAINS[region]
         self._token_url = f"https://login.{domain}/oauth/token"
         self._api_origin = f"https://api.{domain}"
-        client_id = load_secret(config, "client_id_env", environ)
+        client_id = load_secret(config, "client_id", environ)
         if ":" in client_id:
             raise ToolError("tool_credential_unavailable")
-        self._auth = httpx.BasicAuth(client_id, load_secret(config, "client_secret_env", environ))
+        self._auth = httpx.BasicAuth(client_id, load_secret(config, "client_secret", environ))
         self._transport = BorrowedTransport(transport) if transport is not None else None
         self._token: tuple[str, float] | None = None
         self._token_lock = asyncio.Lock()

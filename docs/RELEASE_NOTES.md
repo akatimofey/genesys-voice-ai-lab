@@ -1,8 +1,13 @@
-# v0.1.0-alpha.1 · release candidate
+# v0.1.0-alpha.1 · experimental alpha
 
-This candidate adds an independently authored Python 3.12 Audio Connector bridge, signed admission, synthetic qualification, provider adapters and restricted optional tools. The OpenAI deployment candidate is restricted to the OpenAI Realtime profile. The full candidate includes the additional adapters, Data Actions and MCP. [Provider capabilities](PROVIDER_CAPABILITIES.md) · [Feature parity](FEATURE_PARITY_MATRIX.md)
+One Docker image and Compose service contain OpenAI Realtime, ElevenLabs Realtime, GPT-Live, Gemini Live, Grok Voice and Phonic. A signed AudioHook call selects an allowlisted server profile. The earlier OpenAI-only artifact is a retained milestone. [Deployment](DEPLOYMENT_PLAN.md) · [Architect handoff](ARCHITECT_QUICKSTART.md)
 
-- First DEV profile uses one configured organization and connector, `gpt-realtime-2.1`, one allowed voice, 8 kHz PCMU, and local completion/escalation functions. Keep Data Actions, MCP, search and summaries disabled.
-- Architect owns queue transfer and fallback. The original worksheet can be built in parallel. [Architect quickstart](ARCHITECT_QUICKSTART.md)
-- Live signatures through the tunnel, account entitlement, call outcomes and any provider charges still require authorized DEV verification. Review [technical security gates](SECURITY_AUDIT.md) and [publication gates](PUBLICATION.md) before external activity.
-- The final LOCAL regression passed 110 tests and 14 subtests. The Docker synthetic smoke passed. The image scan found 47 High Debian records and zero Critical. Image exposure and distribution remain gated on disposition of those records.
+- Phonic adds native telephony audio, local WebSocket tools and bounded reconnect. The Phonic account must have a WebSocket agent and approved project key.
+- Gemini F33 resumes from one usable checkpoint without replay. GPT-Live F35 executes approved functions in the application and returns outputs through the managed Responses path. [Functional parity](FEATURE_PARITY_MATRIX.md)
+- Profiles choose provider, model, voice, locale, persona and approved options per call. Profiles without keys are unavailable individually. Tool grants and summaries are off in the initial comparison profiles.
+- Offline verification passed 119 tests and 14 subtests, plus 11 isolated Compose smoke checks with synthetic credentials and media. These checks cover six profile selections in local fake mode. Provider transports were tested separately against fixtures. Live testing is pending for all six adapters. Start with OpenAI Realtime and ElevenLabs Realtime after the signed ingress and Genesys activation checks. [DEV comparison](LIVE_COMPARISON.md)
+- The pinned Python 3.12 slim Trixie base and dependency lock are retained. The image scan recorded 0 Critical and 47 High binary-package findings across 11 CVEs. This release offers Apache-2.0 project source and builds the image locally from the exact Git tag. [Ubuntu installation, upgrade and rollback](DEPLOYMENT_PLAN.md#install-the-tag-on-ubuntu-server-2404-lts)
+
+## Known Lab Limitations
+
+This independent community project is an experimental engineering lab for synthetic Genesys Sandbox calls. Provider behavior, audio quality, entitlement and billing require the planned DEV checks. GPT-Live's primary socket offers partial local interruption control. Summaries, scripted farewell and usage differ by adapter. Production hardening, scalability, compliance, data residency and retention, corporate certification, isolation, recovery, availability and backups belong to a separate client or production assessment. [Provider capabilities](PROVIDER_CAPABILITIES.md)

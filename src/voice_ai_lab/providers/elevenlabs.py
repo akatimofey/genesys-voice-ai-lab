@@ -42,7 +42,7 @@ async def mint_secret(api_key: str, session: dict) -> str:
 
 
 class ElevenLabsProvider(OpenAIRealtimeProvider):
-    models = SUPPORTED_MODELS
+    family = "elevenlabs"
 
     def __init__(self, *, secret_minter: SecretMinter = mint_secret, **transport_options) -> None:
         super().__init__(**transport_options)

@@ -1,66 +1,134 @@
-# DEV Sandbox Deployment Plan
+# Unified DEV Sandbox deployment
 
-Status **Proposed, Stage 00 design** · Public documentation checked 2026-12-09.
+Install from the exact GitHub release tag on the existing lab VM within the operator's approved window. The previously verified unified ZIP remains available for the archived offline qualification. One image and one Compose service support all six adapters. Start privately with the existing tunnel on its 404 response. Use an operator-owned release directory and a separate runtime directory. [Historical Stage 00 design](STAGE_00_DEPLOYMENT_PLAN.md)
 
-The target is a single-VM lab for Genesys Cloud EU-IE (`mypurecloud.ie`) and an OpenAI Realtime test with synthetic audio. Development starts on Windows 11 with PowerShell. Deployment, public routing, Genesys activation, and provider calls require separate authorization. Stage 00 established the topology from documentation. Installed versions, capacity, DNS, TLS, the WebSocket upgrade, and recovery remain unverified in the target environment.
+## Install the tag on Ubuntu Server 24.04 LTS
 
-## VM and network
+Use the existing Ubuntu VM and its installed Docker Engine with Compose v2. From the VM console, verify `git --version`, `openssl version`, `docker version` and `docker compose version`. Install missing Git or OpenSSL through Ubuntu's package manager. If Docker needs maintenance, follow the official Ubuntu instructions separately. Keep the existing tunnel returning 404 during the private smoke. [Docker Engine on Ubuntu](https://docs.docker.com/engine/install/ubuntu/)
 
-```mermaid
-flowchart LR
-    genesys["Genesys Cloud DEV Sandbox, EU-IE"]
-    edge["Cloudflare edge"]
-    provider["OpenAI Realtime"]
-    subgraph vm["Dedicated Proxmox VM · Ubuntu Server 24.04 LTS"]
-        tunnel["cloudflared · systemd"]
-        app["Python 3.12 middleware · Compose"]
-        tunnel -->|"HTTP via VM loopback · 127.0.0.1:8080"| app
-    end
-    genesys <-->|"WSS/TLS · 443"| edge
-    tunnel <-->|"Encrypted tunnel · VM initiates egress"| edge
-    app <-->|"Outbound WSS/TLS · 443"| provider
+Clone the annotated release tag into a versioned directory. Compare the printed commit to the GitHub release commit before building. Use owner-authenticated Git access while the repository is private.
+
+```bash
+export LAB_HOME="$HOME/genesys-voice-ai-lab"
+export LAB_TAG='v0.1.0-alpha.1'
+export LAB_IMAGE="genesys-voice-ai-lab:${LAB_TAG#v}"
+export LAB_RELEASE="$LAB_HOME/releases/$LAB_TAG"
+export LAB_STATE_DIR="$LAB_HOME/runtime/local-fake"
+install -d -m 0700 "$LAB_HOME/releases" "$LAB_HOME/runtime"
+git clone --branch "$LAB_TAG" --single-branch https://github.com/akatimofey/genesys-voice-ai-lab.git "$LAB_RELEASE"
+cd "$LAB_RELEASE"
+test "$(git cat-file -t "refs/tags/$LAB_TAG")" = tag
+test "$(git rev-parse HEAD)" = "$(git rev-parse "$LAB_TAG^{commit}")"
+git rev-parse HEAD
 ```
 
-- Allocate 2 vCPU, 4 GB RAM, and a 20 GB guest disk. Use a dedicated DEV network where available. Restrict SSH to an approved management path. Disable public forwarding to the VM and keep Proxmox management outside the lab application route. Configure time synchronization and monitor clock offset for signed requests. The Proxmox operator confirms the storage, NIC, and backup target before provisioning. [Proxmox VE features](https://proxmox.com/en/products/proxmox-virtual-environment/features)
-- Run Docker Engine and its Compose CLI plugin on the guest. Docker documents Ubuntu 24.04 LTS support. Select a patched supported Engine at or above 28.0.0, record the installed versions, and verify isolation from a second DEV host. Docker documents that older Engine versions can allow peers on the same L2 segment to reach localhost-published ports. [Docker on Ubuntu](https://docs.docker.com/engine/install/ubuntu/) · [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/)
-- The process listens on port 8080 on the container interface. Compose binds the guest side to `127.0.0.1:8080` only. Keep the container on a dedicated Compose bridge. Avoid host networking, extra published ports, and attaching other services to that bridge. Only the host `cloudflared` process proxies public requests toward the application. Check the bind and reachability on IPv4 and IPv6 against the installed Docker/firewall setup. [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/)
-- Allow approved DNS and time synchronization. Allow `cloudflared` outbound to Cloudflare's documented destinations on port 7844 over UDP for QUIC and TCP for HTTP/2. Allow the application the approved OpenAI Realtime destination over TLS when the real-provider test is authorized. Package and image downloads belong to the separate provisioning/update path. Check for blocked access from the application to management networks and other destinations. [Cloudflare Tunnel firewall requirements](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/)
+Generate the synthetic fixture once using these Ubuntu commands. The separate runtime directory persists across tag upgrades. The subshell stops if that directory already exists.
 
-## Compose service
+```bash
+(
+  set -eu
+  umask 077
+  mkdir "$LAB_STATE_DIR"
+  install -d -m 0750 "$LAB_STATE_DIR/secrets"
+  install -m 0640 config/unified-local.example.toml "$LAB_STATE_DIR/active.toml"
+  openssl rand -hex 32 > "$LAB_STATE_DIR/secrets/genesys-api-key"
+  openssl rand -base64 32 > "$LAB_STATE_DIR/secrets/genesys-signing-secret"
+  sudo chgrp 10001 "$LAB_STATE_DIR/active.toml" "$LAB_STATE_DIR/secrets" \
+    "$LAB_STATE_DIR/secrets/genesys-api-key" "$LAB_STATE_DIR/secrets/genesys-signing-secret"
+  chmod 0640 "$LAB_STATE_DIR/secrets/genesys-api-key" "$LAB_STATE_DIR/secrets/genesys-signing-secret"
+)
+docker compose -p voice-ai-lab config --quiet
+docker compose -p voice-ai-lab build
+docker compose -p voice-ai-lab up -d --wait --no-build
+docker compose -p voice-ai-lab exec -T bridge python -c "from urllib.request import urlopen; print([urlopen('http://127.0.0.1:8080'+path,timeout=2).status for path in ('/healthz','/readyz')])"
+docker compose -p voice-ai-lab exec -T bridge python - --config /etc/voice-ai-lab/active.toml --all-profiles < scripts/synthetic_smoke.py
+```
 
-These are proposed defaults for the first offline VM test. Set final capacity from measured memory, queue growth, CPU headroom, and cleanup during synthetic concurrent calls.
+Expect two HTTP 200 responses and 11 smoke passes. Run the [signed WSS and live steps](#prepare-the-lab-profiles-and-signed-wss) in a separately authorized window. Use `$LAB_HOME/runtime/live` for `active.toml` and `secrets/`, with the same read permissions. Place approved Genesys and provider secret files there through the operator's secret store. Keep only the keys for the profiles in the current window.
 
-| Area | Design |
-|---|---|
-| Image and packages | Build a project image from a supported Python 3.12 patch release pinned by digest. Record image digest and base digest per release. Lock direct and transitive Python dependencies for the target Linux architecture with hashes and install with hash checking. Record Docker Engine, Compose, and `cloudflared` package versions. Scan the lock and image before accepting a release. Refresh pins through reviewed, tested updates. [Docker build best practices](https://docs.docker.com/build/building/best-practices/#pin-base-image-versions) · [pip secure installs](https://pip.pypa.io/en/stable/topics/secure-installs/) |
-| Process isolation | One application service and one application worker initially. Use a fixed unprivileged UID/GID, read-only root filesystem, a size-limited `tmpfs` if temporary storage is needed, dropped Linux capabilities, and `no-new-privileges`. Keep Docker API and socket, hardware devices, and unrelated host folders outside the container. |
-| Resource limits | Start with `cpus: 1.5`, `mem_limit: 1536m`, and `pids_limit: 128` on the application. Begin supervised qualification with one active call. Apply bounded handshake and session admission, per-session queue limits, and timeouts in the application. Preserve VM headroom for the guest, Docker, and `cloudflared`. Alert on memory pressure, rejected admission, restart loops, and disk usage at 80%. |
-| Health | Compose probes a local application endpoint such as `GET /healthz` every 15 seconds with a 2-second timeout and three retries. It verifies startup and current ability to admit a session without opening a provider socket or emitting configuration. Return 503 during drain or when startup validation fails. Keep this route private. |
-| Graceful shutdown | On SIGTERM, stop admitting sessions, close active protocol and provider sockets within the drain budget, cancel background tasks, release session slots, and flush redacted logs. Start with a 20-second application drain and a 30-second Compose `stop_grace_period`. Verify signal delivery through the container entry point. A restart can interrupt active calls. Schedule changes outside test calls and exercise the Architect failure branch on a synthetic test. |
-| Restart | Use `restart: unless-stopped` for unexpected container exits. An unhealthy health state calls for operator review. Docker restart policy acts on process exits. Run `cloudflared` as a separate systemd service under a dedicated service identity with restart on failure and bounded retry behavior. |
+### Upgrade to another release tag
 
-[Docker Compose service attributes](https://docs.docker.com/reference/compose-file/container-spec/) · [Docker restart policies](https://docs.docker.com/engine/containers/start-containers-automatically/)
+Record the current release, image ID, selected runtime directory and tunnel state. With the tunnel returning 404, choose the exact next annotated tag and build from a new checkout. Run the local smoke before switching back to the approved live runtime. Keep the previous checkout, image and runtime files.
 
-## Cloudflare and the Audio Connector route
+```bash
+read -r -p 'Next approved release tag: ' NEXT_TAG
+git check-ref-format "refs/tags/$NEXT_TAG"
+(
+  set -eu
+  NEXT_RELEASE="$LAB_HOME/releases/$NEXT_TAG"
+  git clone --branch "$NEXT_TAG" --single-branch https://github.com/akatimofey/genesys-voice-ai-lab.git "$NEXT_RELEASE"
+  cd "$NEXT_RELEASE"
+  test "$(git cat-file -t "refs/tags/$NEXT_TAG")" = tag
+  test "$(git rev-parse HEAD)" = "$(git rev-parse "$NEXT_TAG^{commit}")"
+  export LAB_IMAGE="genesys-voice-ai-lab:${NEXT_TAG#v}"
+  export LAB_STATE_DIR="$LAB_HOME/runtime/local-fake"
+  docker compose -p voice-ai-lab build
+  docker compose -p voice-ai-lab up -d --wait --no-build --force-recreate
+  docker compose -p voice-ai-lab exec -T bridge python - --config /etc/voice-ai-lab/active.toml --all-profiles < scripts/synthetic_smoke.py
+)
+```
 
-Use a locally managed named tunnel for the lab so the approved ingress path and catch-all can be reviewed together. Run `cloudflared` on the Ubuntu host as a dedicated service. After approval, an operator binds one DEV hostname under an authorized Cloudflare-managed zone. Use an HTTP origin service at `http://127.0.0.1:8080` with HTTP/1.1 upstream. The public connection uses WSS/TLS on port 443, Cloudflare terminates public TLS, and the final plaintext hop stays on the same VM. The owner must approve this data path, including Cloudflare's handling of synthetic call media and the local loopback hop. [Cloudflare ingress configuration](https://developers.cloudflare.com/tunnel/features/locally-managed-tunnels/configuration-file/) · [Cloudflare origin parameters](https://developers.cloudflare.com/tunnel/reference/origin-parameters/)
+### Roll back to the preceding tag
 
-- Reserve `wss://<dev-hostname>/audiohook` as the Base Connection URI. Genesys documents appending the Architect action's Connector ID for calls. The proposed call path is `/audiohook/<connector-id>` with one exact allowed ID. Confirm the effective joined call path and the integration activation path against the [Architect contract](ARCHITECT_CONTRACT.md) before the DEV run. When activation requires the base path, give it an explicit route and the same authentication, with probe behavior that requires no provider connection. [Genesys integration configuration](https://help.genesys.cloud/320525/) · [Genesys Call Audio Connector action](https://help.genesys.cloud/articles/call-audio-connector-action/)
-- Match the exact hostname and each approved path with anchored rules. End the ingress list with a fixed 404 catch-all. The app independently enforces the route, handshake, and tenant policy. Preserve the request target, Host and upgrade/signature inputs expected by the app verifier. Exclude redirects, path rewriting, cache rules, and browser challenges for the handshake path. Cloudflare Access service tokens require client-supplied headers, and their compatibility with this Genesys client is unverified. Keep application-side signature and organization validation as the authentication boundary. [Cloudflare ingress rules](https://developers.cloudflare.com/tunnel/features/locally-managed-tunnels/configuration-file/) · [Cloudflare service tokens](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/)
-- Cloudflare supports proxied WebSockets and can end established connections during edge restarts or idleness. Verify the TLS certificate, expected signed WebSocket upgrade, protocol keepalive, and timeout behavior with a provider stub during the authorized tunnel-only test. Exercise abrupt tunnel loss, resource cleanup, and a fresh session. Retain the Architect failure path for a dropped call. [Cloudflare WebSockets](https://developers.cloudflare.com/network/websockets/)
+Restore the tunnel's 404 response before changing the service. Start the retained image from the previous checkout and verify it privately. Use the existing approved live procedure again only after that check. Before a preceding Git tag exists, use the retained known-good image, checkout and runtime recorded for the previous deployment.
 
-## Secrets and local observability
+```bash
+read -r -p 'Previous approved release tag: ' PREVIOUS_TAG
+git check-ref-format "refs/tags/$PREVIOUS_TAG"
+(
+  set -eu
+  cd "$LAB_HOME/releases/$PREVIOUS_TAG"
+  test "$(git rev-parse HEAD)" = "$(git rev-parse "$PREVIOUS_TAG^{commit}")"
+  export LAB_IMAGE="genesys-voice-ai-lab:${PREVIOUS_TAG#v}"
+  export LAB_STATE_DIR="$LAB_HOME/runtime/local-fake"
+  docker image inspect "$LAB_IMAGE" >/dev/null
+  docker compose -p voice-ai-lab up -d --wait --no-build --force-recreate
+  docker compose -p voice-ai-lab exec -T bridge python - --config /etc/voice-ai-lab/active.toml --all-profiles < scripts/synthetic_smoke.py
+)
+```
 
-- The owner supplies DEV credentials from approved secret storage. Mount only the Genesys signing secret, API key material needed for verification, and the provider key required by the active test profile as individual read-only Compose secrets under `/run/secrets/`. Set access on each backing file for the fixed numeric container identity and verify effective ownership and permissions inside the container. File-backed Compose secrets use bind mounts and ignore per-secret `uid`, `gid`, and `mode` overrides. The host owner keeps source files outside the checkout with restrictive permissions. [Compose secrets](https://docs.docker.com/compose/how-tos/use-secrets/) · [Compose secret attributes](https://docs.docker.com/reference/compose-file/container-spec/#secrets)
-- Give the `cloudflared` service only the tunnel-specific credential JSON. Keep the broader account certificate with the authorized Cloudflare administrator. Keep all credential values out of git, Compose YAML and dotenv, images, arguments, logs, and handoff artifacts. Test rotation and rollback by redeploying with current approved secrets, and revoke or replace any exposed credentials. [Cloudflare Tunnel permissions](https://developers.cloudflare.com/tunnel/features/locally-managed-tunnels/tunnel-permissions/)
-- Send structured, redacted application stdout/stderr to the Docker `journald` log driver with a stable service tag. Use the VM's persistent systemd journal for it and `cloudflared`, with a proposed 200 MB journal budget and 7-day maximum retention subject to approval. Verify rotation, free-space protection, and log access after process replacement and guest reboot. Keep audio, transcripts, telephone numbers, headers, raw provider/tool payloads, and secret values out of logs. Capture only times, redacted correlation, status categories, duration, queue depth, and usage counts. Keep health checks and metrics on the trusted side. [Docker journald driver](https://docs.docker.com/engine/logging/drivers/journald/) · [systemd journal retention](https://www.freedesktop.org/software/systemd/man/latest/journald.conf.html)
+## Private synthetic verification
 
-## Release, recovery, and qualification
+From the exact extracted ZIP, generate a fresh fixture with PowerShell 7 or transfer a generated synthetic fixture through the approved path:
 
-1. Retain the current and previous reviewed release manifests for the application digest, non-secret Compose and tunnel configuration, dependency lock, and platform versions. Record the approved DEV DNS/route configuration and secret references. Keep enough guest disk free for both releases and their replacement.
-2. Before an authorized VM or platform change, the Proxmox operator creates a recoverable VM backup using existing approved backup storage separate from the VM disk. Use encrypted, access-controlled storage because guest disk backups can contain secret backing files and logs. Confirm retention and test restoring into an isolated VM with the public route and provider egress disabled. Reinstall current credentials from approved storage for any returned DEV instance. [Proxmox VE backup and restore](https://github.com/proxmox/pve-docs/blob/master/vzdump.adoc) · [Proxmox Backup encryption](https://pbs.proxmox.com/docs/introduction.html)
-3. If an application release fails, remove the public path from service, drain or stop the app, restore the previous image digest and matching non-secret settings, and run localhost health and signed fixture tests. Reapply the public route only after approval and successful checks. Use VM restore for an unrecoverable guest. Keep the backup guest and current guest from using the same tunnel at once. For suspected credential compromise, rotate or replace credentials before reopening the route.
-4. Require the [security audit](SECURITY_AUDIT.md) controls to pass offline and obtain approval before binding any public DEV hostname. Qualify effective runtime UID, bind isolation, firewall behavior, config validation, limits, logging, signal handling, and restore with synthetic fixtures locally first. The separately authorized tunnel step exercises the exact public paths, signature preservation, rejected off-path requests, and disconnect behavior without calling Genesys or OpenAI.
-5. After the tunnel evidence and explicit approval for Genesys activation and any paid provider traffic, the Architect engineer runs the agreed synthetic DEV test call. Keep initial deployment to one worker and one VM until observed workload justifies more capacity. Capture the deployment revision, test date, dimensions, and redacted results in the stage evidence. See [test strategy](TEST_STRATEGY.md).
+```powershell
+./scripts/New-LocalFixture.ps1 -Unified -Directory '<synthetic-runtime-directory>'
+```
 
-Owner decisions before implementation are the DEV hostname and zone, approval for Cloudflare TLS termination and the loopback transport, backup and log retention, credential custody, and the operator responsible for Proxmox and Cloudflare. The final package versions, hashes, resource caps, and exact activation route belong in later test evidence.
+The service UID/GID `10001:10001` needs read and directory traversal access for `active.toml` and the two synthetic secret files. Verify the resolved paths and permissions on the host. Keep provider-key files out of the synthetic profile.
+
+```bash
+export LAB_IMAGE='genesys-voice-ai-lab:unified-alpha.1'
+export LAB_STATE_DIR='<synthetic-runtime-directory>'
+docker compose -p voice-ai-lab-smoke config --quiet
+docker compose -p voice-ai-lab-smoke up --build --wait --wait-timeout 45
+docker compose -p voice-ai-lab-smoke exec -T bridge python -c "from urllib.request import urlopen; print([urlopen('http://127.0.0.1:8080'+p, timeout=2).status for p in ('/healthz','/readyz')])"
+docker compose -p voice-ai-lab-smoke exec -T bridge python - --config /etc/voice-ai-lab/active.toml --all-profiles < scripts/synthetic_smoke.py
+docker compose -p voice-ai-lab-smoke stop --timeout 20
+docker compose -p voice-ai-lab-smoke ps -a
+docker compose -p voice-ai-lab-smoke down
+```
+
+Record the archive SHA, image ID, one internal network, sole loopback publish, checks on the two health routes, signed probe, six profile selections, PCMU, barge-in, completion, escalation, failure and exit code 0. The Docker Desktop validation ran inside the container. Internal bridge access to the Docker host's own gateway can differ by engine and configuration. Use a supported patched Docker Engine and keep sensitive host services off that bridge. [Docker port publishing and gateway modes](https://docs.docker.com/engine/network/port-publishing/)
+
+## Prepare the lab profiles and signed WSS
+
+1. Copy the [six-profile example](../config/multi-provider.example.toml) to the approved live runtime directory as `active.toml`. Keep the Audio Connector credentials in its `secrets/` directory and set the signed authority, organization and exact route privately. Add only the initial OpenAI and ElevenLabs keys. Add other keys or set individual profiles to `enabled = false` as needed. The default profile must be named and enabled. A missing default key leaves admission available and its calls take Failure. Start from the baseline with tool grants and summaries off.
+2. Run `docker compose -p voice-ai-lab run --rm --no-deps bridge --config /etc/voice-ai-lab/active.toml --check-config` with `LAB_STATE_DIR` pointing to the candidate directory. Inspect `available_profiles` and `unavailable_profiles`. Health/readiness describe the bridge. Provider entitlements and outbound TLS require the separate owner test.
+3. Validate the existing VM's forwarded-container egress before using `compose.dev.yaml`. The overlay enables a regular bridge and keeps the declared host publish at `127.0.0.1:8080`. It does not filter destinations. Allow only the TCP 443 origins for approved profiles, approved DNS and optional approved integration endpoints. Keep container-to-host bridge input, management, metadata, direct external 8080 and IPv6 under the same policy. Cloudflared uses its own host-level egress. [Docker forwarding hooks](https://docs.docker.com/engine/network/firewall-iptables/) · [Docker nftables notes](https://docs.docker.com/engine/network/firewall-nftables/)
+4. After the owner accepts the known residual findings and approves the signed tunnel test, temporarily expose only the exact signed base probe path, with the rest of tunnel ingress returning 404. Keep provider egress blocked and the provider-key files absent. Use the approved Lab authority and credential pair and preserve the original Host, target and signature headers. Verify signed acceptance and unsigned/off-path rejection. Open the approved Connector ID call path only after the separate Genesys activation, egress, model/voice and spend approvals. [Cloudflare origin parameters](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/origin-parameters/) · [Architect handoff](ARCHITECT_QUICKSTART.md)
+
+Approved voice origins by profile are `api.openai.com` (both OpenAI adapters), `api.elevenlabs.io`, `generativelanguage.googleapis.com`, `api.x.ai` and `api.phonic.ai`. For the first authorized window use only the selected profiles' origins. Leave optional Grok search and Phonic agent-side integrations off for baseline comparisons.
+
+```bash
+export LAB_IMAGE='genesys-voice-ai-lab:unified-alpha.1'
+export LAB_STATE_DIR='<approved-live-runtime-directory>'
+docker compose -p voice-ai-lab -f compose.yaml -f compose.dev.yaml config --quiet
+docker compose -p voice-ai-lab -f compose.yaml -f compose.dev.yaml up -d --wait --no-build
+```
+
+Build and qualify that image tag from the current extracted package first. Leave egress and Cloudflare under operator control. When enabled for a synthetic test, `debug = true` logs redacted timings, selected profile and provider outcome. A profile change applies with a controlled recreation using the approved config directory.
+
+## Update and rollback
+
+Use a distinct image tag and runtime directory per candidate. Record the previous image ID, exact config directory, ZIP SHA and prior ingress state. After offline checks use `up -d --wait --no-build --force-recreate` with the same project and new image/config paths. On failure restore the tunnel's 404 response, stop the test bridge, point `LAB_IMAGE` and `LAB_STATE_DIR` at the retained values and start the approved prior image with the applicable Compose files. If private health or signed validation fails, leave the bridge stopped and the tunnel on 404. Keep Architect revert under the operator's separate approval.

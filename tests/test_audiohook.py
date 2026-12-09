@@ -3,6 +3,7 @@ import base64
 import json
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from functools import partial
 from http import HTTPStatus
 from uuid import uuid4
 
@@ -16,7 +17,8 @@ from audiohook_fixtures import (
     AUTHORITY, MEDIA, PATH, PROBE_PATH, PROFILE, FixtureClock, control, ingress, open_parameters, signed_headers,
 )
 from voice_ai_lab.audiohook import AudioHookServer, SessionLimits
-from voice_ai_lab.contracts import Audio, Completed, Provider, ProviderError, SpeechStarted, ToolCall, TurnDone, Usage
+from voice_ai_lab.configuration import RuntimeConfig, resolve_session_inputs
+from voice_ai_lab.contracts import Audio, Completed, Provider, ProviderError, SpeechStarted, ToolCall, ToolSpec, TurnDone, Usage
 from voice_ai_lab.providers.openai_realtime import OpenAIRealtimeProvider
 from voice_ai_lab.security import Admission
 
@@ -459,6 +461,82 @@ def test_queue_bounds_and_provider_failure_omit_sensitive_log_content(caplog):
     assert "session_finished" in logs
     for sentinel in ("SYNTHETIC_", "call_unavailable\nSYNTHETIC", "local-disposable-test-key", "signature-input"):
         assert sentinel not in logs
+
+
+def test_unified_signed_calls_isolate_provider_tools_credentials_and_outputs(caplog):
+    class Registry:
+        specs = (ToolSpec("fixture_lookup", "Look up synthetic data.", {"type": "object"}),)
+
+        async def invoke(self, name, args):
+            assert name == "fixture_lookup" and args == {"kind": "fixture"}
+            return {"result": "fixture"}
+
+    class CallProvider(FixtureProvider):
+        async def start(self, config, tools):
+            self.config, self.tools = config, {tool.name for tool in tools}
+
+        async def tool_result(self, call_id, name, result):
+            assert (call_id, name, result) == ("lookup_1", "fixture_lookup", {"result": "fixture"})
+
+    async def run():
+        first = replace(PROFILE, api_key="fixture-openai-secret", instructions="FIXTURE_PRIVATE_PROMPT",
+                        options={"profile_name": "openai", "tools": ("fixture_lookup",)})
+        second = replace(PROFILE, vendor="elevenlabs", model="eleven_realtime_v1_mini", voice="brian",
+                         api_key="fixture-elevenlabs-secret", options={"profile_name": "elevenlabs", "tools": ()})
+        ingress_config = ingress(profile=first)
+        settings = RuntimeConfig("multi_provider", AUTHORITY, ingress_config.organization_id, "", b"",
+                                 {PATH: first}, (), True, True, True, 60, {},
+                                 {"openai": first, "elevenlabs": second}, frozenset({"phonic"}), "openai")
+        clock = FixtureClock()
+        admission = Admission(ingress_config, wall_clock=lambda: clock.wall, monotonic_clock=lambda: clock.monotonic)
+        clock.tick(6)
+        providers = {}
+
+        def constructor(vendor, model):
+            peer = CallProvider()
+            providers[vendor] = peer
+            return peer
+
+        app = AudioHookServer(ingress_config, constructor, admission=admission, tools=Registry(),
+                              input_resolver=partial(resolve_session_inputs, settings), enable_call_controls=True,
+                              summary_enabled=True, include_usage=True, debug=True)
+        server = await app.serve("127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        first_id, second_id, missing_id = (str(uuid4()) for _ in range(3))
+        try:
+            async with asyncio.timeout(4), genesys_connection(port, clock, first_id) as a, genesys_connection(port, clock, second_id) as b:
+                await asyncio.gather(open_call(a, first_id, inputVariables={"AI_PROFILE": "openai"}),
+                                     open_call(b, second_id, inputVariables={"AI_VENDOR": "elevenlabs"}))
+                one, two = providers["openai"], providers["elevenlabs"]
+                assert one is not two and one.config.api_key != two.config.api_key
+                assert one.tools - two.tools == {"fixture_lookup"}
+                await one.pending.put(ToolCall("lookup_1", "fixture_lookup", {"kind": "fixture"}))
+                await one.pending.put(Usage({"TOTAL_OUTPUT_AUDIO_TOKENS": 12}))
+                await one.pending.put(ToolCall("finish_1", "complete_call", {"summary": "The synthetic request was resolved."}))
+                await two.pending.put(ToolCall("handoff_1", "request_human", {}))
+                one_output = (await assert_message(a, "disconnect", 2, 1))["outputVariables"]
+                two_output = (await assert_message(b, "disconnect", 2, 1))["outputVariables"]
+                assert one_output["CONVERSATION_SUMMARY"] == "The synthetic request was resolved."
+                assert one_output["TOTAL_OUTPUT_AUDIO_TOKENS"] == "12"
+                assert two_output["ESCALATION_REQUIRED"] == "true"
+                assert "CONVERSATION_SUMMARY" not in two_output and "TOTAL_OUTPUT_AUDIO_TOKENS" not in two_output
+                await close_call(a, first_id, 2, 2)
+                await close_call(b, second_id, 2, 2)
+            async with genesys_connection(port, clock, missing_id) as connection:
+                await connection.send(control(missing_id, "open", 1, 0, open_parameters(inputVariables={"AI_PROFILE": "phonic"})))
+                assert (await assert_message(connection, "disconnect", 1, 1))["info"] == "call_profile_unavailable"
+                await close_call(connection, missing_id, 2, 1, reason="error")
+        finally:
+            await app.shutdown()
+        assert admission.active_count == 0 and all(provider.closed.is_set() for provider in providers.values())
+        assert set(providers) == {"openai", "elevenlabs"}
+
+    with caplog.at_level("INFO"):
+        asyncio.run(run())
+    records = [json.loads(record.getMessage()) for record in caplog.records if record.name == "voice_ai_lab.audiohook"]
+    assert any(item["model"] == "eleven_realtime_v1_mini" and item["provider_cleanup"] == "closed" for item in records)
+    assert any(item["tools"][0]["name"] == "fixture_lookup" for item in records if item["tools"])
+    assert "fixture-openai-secret" not in caplog.text and "FIXTURE_PRIVATE_PROMPT" not in caplog.text
 
 
 def test_barge_in_discards_pending_output_and_keeps_bidirectional_controls_live():

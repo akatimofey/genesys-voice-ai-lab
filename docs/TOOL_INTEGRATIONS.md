@@ -1,6 +1,6 @@
 # Data Actions and MCP
 
-The LOCAL and first OpenAI DEV Sandbox profiles keep both integrations disabled. The multi-provider profile may expose functions from a server-owned catalog when the operator explicitly enables each integration. The AI provider sees the function alias, operator-written description, and approved input schema. Architect inputs cannot select tool IDs, servers, credentials, or permissions.
+The LOCAL and first DEV comparison profiles keep both integrations disabled. In DEV, enable the reviewed catalog and name the approved aliases in a named profile's `tools` array. The AI provider receives the function alias, description and approved input schema. The operator owns the tool IDs, servers, credentials and permissions.
 
 ## Genesys Data Actions
 
@@ -8,7 +8,7 @@ Enable `[data_actions]` and select a supported Genesys AWS region. The fixed map
 
 Set `client_id_env` and `client_secret_env` to the names of variables injected by the operator's approved secret store. Use a dedicated least-privilege client. Keep these credentials separate from Audio Connector signing and provider credentials. The middleware requests a bearer token from the regional login host using OAuth client credentials, caches it ahead of expiry, and executes the configured action once using `POST /api/v2/integrations/actions/{actionId}/execute` on the regional API host. An API 401 invalidates the cached token for a later invocation. Timeouts, 401s, redirects, rate limits, and other failures never replay the action. The vendor SDK identifies `integrations:action:execute` as one supported permission. [Genesys OAuth client](https://help.genesys.cloud/articles/create-an-oauth-client/) · [Client credentials reference](https://github.com/MyPureCloud/platform-client-sdk-python/blob/master/README.md#client-credentials-grant) · [Execute action contract](https://github.com/MyPureCloud/platform-client-sdk-python/blob/master/build/docs/IntegrationsApi.md#post_integrations_action_execute)
 
-Each `[[data_actions.tools]]` entry supplies `action_id`, `name`, `description`, `parameters`, `result_fields`, and `approval`. Approve the exact published action and its downstream behavior before enabling it. An approved alias maps to one action. Supply the published input contract as a closed local schema and include only fields safe to send to the provider.
+For Compose, use `client_id_file` and `client_secret_file` pointing to absolute paths under `/run/secrets/`. For each credential choose the file option or its corresponding `_env` option. Each `[[data_actions.tools]]` entry supplies `action_id`, `name`, `description`, `parameters`, `result_fields`, and `approval`. Approve the exact published action and its downstream behavior before enabling it. Supply the published input contract as a closed schema and include only fields safe to send to the provider.
 
 ## Model Context Protocol
 
@@ -16,7 +16,43 @@ Enable `[mcp]` and configure each `[[mcp.servers]]` with an exact `endpoint`, an
 
 The default revision is `2026-07-28`. Set `protocol = "2025-11-25"` for a reviewed server that needs the older initialization handshake. The client handles JSON and request-scoped SSE results, discovers up to four pages, and compares each approved remote input schema against the local policy. Client metadata and routing headers follow the selected protocol. Current-version `x-mcp-header` fields must appear in both schemas, and any mirrored values should be safe for infrastructure intermediaries to see. Scope covers function discovery and calls with complete results. Subscription streams, extensions, elicitation, interactive approval, and dynamically discovered OAuth clients are outside the lab scope. [Current Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) · [Current tools specification](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) · [Legacy lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)
 
-Each `[[mcp.servers.tools]]` entry supplies `remote_name` in place of the Data Action ID and uses the same approval, schema, and projection fields. Function names must be distinct across integrations. Use approved remote tools that return structured JSON objects or one text block containing such an object. Provider adapters expose the approved tools via their native function-calling transport when they support it. The middleware keeps destination credentials and access policy on the server.
+For Compose, use absolute `token_file` under `/run/secrets/` when the endpoint requires a token, or use `token_env` in a host launch. Each `[[mcp.servers.tools]]` entry supplies `remote_name` in place of the Data Action ID and uses the same approval, schema, and projection fields. Function names must be distinct across integrations. Use approved remote tools that return structured JSON objects or one text block containing such an object. The middleware runs these calls through the app's registry.
+
+## Scoped tool example
+
+Add the aliases to the chosen profile's existing section using `tools = ["fixture_data_lookup", "fixture_mcp_lookup"]`. Replace the placeholder IDs, endpoint and verified pin before enabling this configuration. Match the schema to each published tool.
+
+```toml
+[data_actions]
+enabled = true
+region = "eu-west-1"
+client_id_file = "/run/secrets/data-action-client-id"
+client_secret_file = "/run/secrets/data-action-client-secret"
+
+[[data_actions.tools]]
+action_id = "REPLACE_WITH_APPROVED_ACTION_ID"
+name = "fixture_data_lookup"
+description = "Read the synthetic Data Action status."
+approval = "automatic"
+result_fields = ["status"]
+parameters = {type = "object", properties = {}, required = [], additionalProperties = false}
+
+[mcp]
+enabled = true
+
+[[mcp.servers]]
+endpoint = "https://mcp.example.invalid/tools"
+pinned_ip = "REPLACE_WITH_VERIFIED_PUBLIC_IPV4"
+token_file = "/run/secrets/mcp-token"
+
+[[mcp.servers.tools]]
+remote_name = "fixture.lookup"
+name = "fixture_mcp_lookup"
+description = "Read the synthetic MCP status."
+approval = "automatic"
+result_fields = ["status"]
+parameters = {type = "object", properties = {}, required = [], additionalProperties = false}
+```
 
 ## Shared policy
 

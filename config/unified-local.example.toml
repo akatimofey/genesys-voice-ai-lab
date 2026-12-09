@@ -1,0 +1,48 @@
+# Synthetic AudioHook sessions use the local fake for every named profile.
+[deployment]
+mode = "local_fake"
+default_profile = "openai"
+call_controls = true
+usage = true
+debug = true
+max_session_seconds = 30
+
+[genesys]
+authority = "127.0.0.1:8080"
+organization_id = "00000000-0000-4000-8000-000000000001"
+api_key_file = "/run/secrets/genesys-api-key"
+signing_secret_file = "/run/secrets/genesys-signing-secret"
+route = "/audiohook/lab-voice"
+probe_on_base = true
+
+[profiles.openai]
+vendor = "openai"
+model = "gpt-realtime-2.1"
+voice = "marin"
+
+[profiles.elevenlabs]
+vendor = "elevenlabs"
+model = "eleven_realtime_v1_mini"
+voice = "brian"
+
+[profiles.gpt-live]
+vendor = "openai"
+model = "gpt-live-1.1"
+voice = "marin"
+gpt_live_backend_model = "gpt-6-luna"
+
+[profiles.gemini]
+vendor = "gemini"
+model = "gemini-4-live"
+voice = "Kore"
+
+[profiles.grok]
+vendor = "grok"
+model = "grok-voice-3.0"
+voice = "eve"
+
+[profiles.phonic]
+vendor = "phonic"
+model = "phonic-1.1"
+voice = "grant"
+phonic_agent = "lab-voice"

@@ -69,7 +69,7 @@ def _endpoint(config: dict) -> tuple[httpx.URL, str]:
             or port < 1024
             or raw != f"http://127.0.0.1:{port}{url.path}"
             or "pinned_ip" in config
-            or "token_env" in config
+            or {"token_env", "token_file"} & config.keys()
         ):
             raise ToolError(reason)
         return httpx.URL(raw), "127.0.0.1"
@@ -164,7 +164,7 @@ class McpServer:
         transport: httpx.AsyncBaseTransport | None,
     ) -> None:
         reason = "invalid_tool_config"
-        if config.keys() - {"endpoint", "pinned_ip", "local_synthetic", "token_env", "protocol", "tools"}:
+        if config.keys() - {"endpoint", "pinned_ip", "local_synthetic", "token_env", "token_file", "protocol", "tools"}:
             raise ToolError(reason)
         self._url, self._pin = _endpoint(config)
         self._transport = transport
@@ -172,9 +172,9 @@ class McpServer:
         if self._protocol not in (_CURRENT, _LEGACY):
             raise ToolError(reason)
         self._authorization = {}
-        if "token_env" in config:
+        if {"token_env", "token_file"} & config.keys():
             token = match_string(
-                load_secret(config, "token_env", environ), BEARER, "tool_credential_unavailable"
+                load_secret(config, "token", environ), BEARER, "tool_credential_unavailable"
             )
             self._authorization = {"Authorization": f"Bearer {token}"}
         self.tools = tuple(self._parse_tools(config))

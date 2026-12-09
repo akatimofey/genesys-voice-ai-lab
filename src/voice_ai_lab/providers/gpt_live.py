@@ -1,13 +1,16 @@
-"""GPT-Live primary WebSocket with native PCMU and optional managed reasoning."""
+"""GPT-Live primary WebSocket with native PCMU and managed Responses function tools."""
 
 import asyncio
 import math
 from collections.abc import AsyncIterator
 
-from ..contracts import Audio, ProviderConfig, ProviderError, ToolSpec, Usage
+from ..contracts import Audio, ProviderConfig, ProviderError, ToolCall, ToolSpec, Usage
+from . import provider_family
 from ._transport import (
-    SocketProvider, audio_data, audio_text, auth_header, identifier, object_or_empty, voice_instructions,
+    MAX_TOOL_BYTES, SocketProvider, audio_data, audio_text, auth_header, identifier, json_object, json_text,
+    object_or_empty, voice_instructions,
 )
+from .openai_realtime import function_tools
 
 SUPPORTED_MODELS = frozenset({"gpt-live-1.1"})
 _AUDIO_FORMAT = {"type": "audio/pcmu", "rate": 8000}
@@ -28,13 +31,20 @@ class GPTLiveProvider(SocketProvider):
         self._finalized = False
         self._read_lock = asyncio.Lock()
         self._managed_responses: dict[str, str] | None = None
+        self._response_ids: dict[str, str] = {}
         self._metered_responses: set[str] = set()
+        self._tool_names: frozenset[str] = frozenset()
+        self._calls: dict[str, dict[str, ToolCall]] = {}
+        self._seen_calls: set[str] = set()
+        self._waiting_for_tools: str | None = None
+        self._continuation: str | None = None
+        self._continuations = 0
 
     async def _initialize(self, config: ProviderConfig, tools: tuple[ToolSpec, ...]) -> None:
-        if tools or config.model not in SUPPORTED_MODELS or config.turn_detection not in {"native", "server_vad"}:
+        if provider_family(config.vendor, config.model) != "gpt_live" or config.turn_detection not in {"native", "server_vad"}:
             raise ProviderError("provider_configuration")
         instructions = voice_instructions(config)
-        delegation = self._delegation(config)
+        delegation = self._delegation(config, tools)
         if self._managed_responses is None:
             instructions += "\nHandle the voice conversation directly without delegating work."
         else:
@@ -62,11 +72,11 @@ class GPTLiveProvider(SocketProvider):
             raise ProviderError("provider_protocol")
         self._ready = True
 
-    def _delegation(self, config: ProviderConfig) -> dict:
+    def _delegation(self, config: ProviderConfig, tools: tuple[ToolSpec, ...]) -> dict:
         backend_model = config.options.get("gpt_live_backend_model")
         effort = config.options.get("gpt_live_reasoning_effort", "low")
         if backend_model is None:
-            if "gpt_live_reasoning_effort" in config.options:
+            if tools or "gpt_live_reasoning_effort" in config.options:
                 raise ProviderError("provider_configuration")
             return {"type": "client"}
         token_cap = 256 if config.max_output_tokens is None else config.max_output_tokens
@@ -75,15 +85,19 @@ class GPTLiveProvider(SocketProvider):
         ):
             raise ProviderError("provider_configuration")
         self._managed_responses = {}
+        self._tool_names = frozenset(tool.name for tool in tools)
+        instructions = (_BACKEND_INSTRUCTIONS if not tools else
+                        "Handle only synthetic lab requests. Use the approved functions as needed. "
+                        "Never request customer data. Follow the function descriptions for completion and handoff.")
         return {
             "type": "responses",
             "responses": {
                 "model": backend_model,
-                "instructions": _BACKEND_INSTRUCTIONS,
+                "instructions": instructions,
                 "max_output_tokens": token_cap,
                 "reasoning": {"effort": effort},
-                "tools": [],
-                "tool_choice": "none",
+                "tools": function_tools(tools),
+                "tool_choice": "auto" if tools else "none",
                 "parallel_tool_calls": False,
             },
         }
@@ -93,7 +107,25 @@ class GPTLiveProvider(SocketProvider):
             await self._send({"type": "session.input_audio.append", "audio": audio_text(pcmu)})
 
     async def tool_result(self, call_id: str, name: str, result: dict) -> None:
-        raise ProviderError("provider_configuration")
+        response_id = self._waiting_for_tools
+        calls = self._calls.get(response_id, {})
+        call = calls.get(call_id)
+        if call is None or call.name != name or not isinstance(result, dict):
+            raise ProviderError("provider_protocol")
+        if self._continuations >= _MAX_DELEGATIONS:
+            raise ProviderError("provider_rejected")
+        output = {"type": "response.item.create", "item": {
+            "type": "function_call_output", "call_id": call_id, "output": json_text(result, MAX_TOOL_BYTES),
+        }}
+        if len(calls) == 1:
+            self._continuation = self._response_ids[response_id]
+            self._continuations += 1
+            await self._send(output, {"type": "response.create"})
+            self._waiting_for_tools = None
+            del self._calls[response_id]
+        else:
+            await self._send(output)
+            del calls[call_id]
 
     async def interrupt(self, played_ms: int) -> None:
         # Primary WebSockets do not expose a history truncation command.
@@ -115,6 +147,10 @@ class GPTLiveProvider(SocketProvider):
             raise ProviderError("provider_protocol")
         delegation_id = identifier(delegation.get("id"))
         response_id = identifier(delegation.get("response_id"))
+        self._register_delegation(delegation_id, response_id)
+
+    def _register_delegation(self, delegation_id: str, response_id: str) -> None:
+        assert self._managed_responses is not None
         existing = self._managed_responses.get(delegation_id)
         if existing == response_id:
             return
@@ -123,6 +159,13 @@ class GPTLiveProvider(SocketProvider):
         if len(self._managed_responses) >= _MAX_DELEGATIONS:
             raise ProviderError("provider_rejected")
         self._managed_responses[delegation_id] = response_id
+        self._response_ids[response_id] = delegation_id
+
+    def _correlate(self, envelope: dict, response_id: str) -> str:
+        delegation_id = self._response_ids.get(response_id)
+        if delegation_id is None or envelope.get("delegation_id") not in (None, delegation_id):
+            raise ProviderError("provider_protocol")
+        return delegation_id
 
     def _backend_usage(self, envelope: dict) -> Usage | None:
         if self._managed_responses is None:
@@ -135,13 +178,7 @@ class GPTLiveProvider(SocketProvider):
             return None
         response = object_or_empty(event.get("response"))
         response_id = identifier(response.get("id"))
-        delegation_id = envelope.get("delegation_id")
-        if delegation_id is None:
-            known = response_id in self._managed_responses.values()
-        else:
-            known = self._managed_responses.get(identifier(delegation_id)) == response_id
-        if not known:
-            raise ProviderError("provider_protocol")
+        self._correlate(envelope, response_id)
         if response_id in self._metered_responses:
             return None
         self._metered_responses.add(response_id)
@@ -154,7 +191,47 @@ class GPTLiveProvider(SocketProvider):
         counters = {field: count for field, count in counts.items() if type(count) is int and 0 <= count <= 2**53}
         return Usage(counters) if counters else None
 
-    async def events(self) -> AsyncIterator[Audio | Usage]:
+    def _backend_events(self, envelope: dict) -> tuple[Usage | ToolCall, ...]:
+        if self._managed_responses is None:
+            raise ProviderError("provider_protocol")
+        event = object_or_empty(envelope.get("event"))
+        event_type = event.get("type")
+        response = object_or_empty(event.get("response"))
+        if event_type == "response.created":
+            response_id = identifier(response.get("id"))
+            if response_id not in self._response_ids:
+                binding = envelope.get("delegation_id")
+                if self._continuation is not None and binding in (None, self._continuation):
+                    self._response_ids[response_id], self._continuation = self._continuation, None
+                else:
+                    self._register_delegation(identifier(binding), response_id)
+            self._correlate(envelope, response_id)
+        elif event_type == "response.output_item.done":
+            item = object_or_empty(event.get("item"))
+            if item.get("type") == "function_call":
+                response_id = identifier(event.get("response_id"))
+                self._correlate(envelope, response_id)
+                call_id, name = identifier(item.get("call_id")), identifier(item.get("name"))
+                if (name not in self._tool_names or call_id in self._seen_calls
+                    or response_id in self._metered_responses or len(self._seen_calls) >= 16):
+                    raise ProviderError("provider_protocol")
+                call = ToolCall(call_id, name, json_object(item.get("arguments"), MAX_TOOL_BYTES))
+                self._seen_calls.add(call_id)
+                self._calls.setdefault(response_id, {})[call_id] = call
+        usage = self._backend_usage(envelope)
+        emitted: tuple[Usage | ToolCall, ...] = (usage,) if usage is not None else ()
+        if event_type in ("response.completed", "response.incomplete"):
+            response_id = response.get("id")
+            if self._calls.get(response_id) and self._waiting_for_tools != response_id:
+                if self._continuations >= _MAX_DELEGATIONS:
+                    raise ProviderError("provider_rejected")
+                if event_type != "response.completed" or self._waiting_for_tools is not None or self._continuation is not None:
+                    raise ProviderError("provider_protocol")
+                self._waiting_for_tools = response_id
+                return emitted + tuple(self._calls[response_id].values())
+        return emitted
+
+    async def events(self) -> AsyncIterator[Audio | ToolCall | Usage]:
         while not self._closing:
             async with self._read_lock:
                 if self._finalized:
@@ -172,9 +249,8 @@ class GPTLiveProvider(SocketProvider):
             elif event_type == "session.delegation.created":
                 self._track_delegation(event)
             elif event_type == "response.event":
-                usage = self._backend_usage(event)
-                if usage is not None:
-                    yield usage
+                for output in self._backend_events(event):
+                    yield output
             elif event_type in ("session.usage.updated", "session.closed"):
                 usage = self._usage(event)
                 if usage is not None:

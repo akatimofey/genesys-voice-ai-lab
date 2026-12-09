@@ -20,6 +20,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from .audio import PCMU_RATE, PlaybackBuffer
+from .configuration import ProfileSelectionError
 from .contracts import (
     USAGE_FIELDS, Audio, Completed, Provider, ProviderConfig, ProviderError,
     ProviderEvent, SpeechStarted, Summary, ToolCall, ToolSpec, TurnDone, Usage,
@@ -39,6 +40,9 @@ _CALL_ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 _HEALTH_AUTHORITY = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?")
 _CLOSE_REASONS = {"end", "disconnect", "error"}
 _EMPTY_INPUT = {"type": "object", "properties": {}, "additionalProperties": False}
+_SUMMARY_INPUT = {**_EMPTY_INPUT, "properties": {"summary": {
+    "type": "string", "description": "Optional short summary of the synthetic request and outcome. Leave out names and identifiers.",
+}}}
 _CALL_CONTROLS = {
     "complete_call": "Finish the lab call once the caller confirms their request is resolved.",
     "request_human": "Finish the lab call and request a human handoff if the caller asks.",
@@ -67,13 +71,14 @@ class SessionLimits:
     max_message_bytes: int = 64_000
     max_control_bytes: int = 8_192
     max_tool_calls: int = 8
+    tool_seconds: float = 5.0
 
     def __post_init__(self) -> None:
         timings = (
             (self.open_seconds, 4.9), (self.provider_start_seconds, 4.5),
             (self.operation_seconds, 1.8), (self.idle_seconds, 180.0),
             (self.max_session_seconds, 900.0), (self.close_seconds, 4.9),
-            (self.playback_seconds, 5.0), (self.summary_seconds, 5.0),
+            (self.playback_seconds, 5.0), (self.summary_seconds, 5.0), (self.tool_seconds, 5.0),
         )
         if any(type(value) not in (int, float) or not 0 < value <= maximum for value, maximum in timings):
             raise ValueError("invalid session deadline")
@@ -101,6 +106,7 @@ class _SessionFailure(Exception):
 class _Terminal:
     code: str
     completed: bool | None = None
+    summary: str | None = None
 
 
 @dataclass(slots=True)
@@ -163,6 +169,7 @@ class AudioHookServer:
         summary_enabled: bool = False,
         include_usage: bool = False,
         farewell_text: str = "",
+        debug: bool = False,
     ) -> None:
         self.ingress = ingress
         self.admission = admission or Admission(ingress)
@@ -175,6 +182,7 @@ class AudioHookServer:
         self.enable_call_controls = enable_call_controls
         self.summary_enabled = summary_enabled
         self.include_usage = include_usage
+        self.debug = debug
         if not isinstance(farewell_text, str) or len(farewell_text) > 256:
             raise ValueError("invalid farewell configuration")
         self.farewell_text = farewell_text
@@ -305,6 +313,11 @@ class _Session:
         self.tool_specs: tuple[ToolSpec, ...] = ()
         self.usage: Counter = Counter()
         self.received_samples = 0
+        self.provider_start_ms: int | None = None
+        self.first_audio_ms: int | None = None
+        self.barge_ins = 0
+        self.cleanup = "not_started"
+        self.tool_metrics: list[dict] = []
 
     def _control(self, raw: str | bytes) -> tuple[str, dict]:
         if not isinstance(raw, str) or len(raw.encode("utf-8")) > self.limits.max_control_bytes:
@@ -384,6 +397,8 @@ class _Session:
         if not self.probe or raw_inputs:
             try:
                 self.profile = self.app.input_resolver(self.profile, raw_inputs)
+            except ProfileSelectionError as error:
+                raise _SessionFailure(str(error)) from None
             except ValueError:
                 raise _SessionFailure("invalid_input_variables") from None
         languages = self.profile.options.get("allowed_languages", (self.profile.language,))
@@ -415,12 +430,16 @@ class _Session:
         return True
 
     async def _start_provider(self) -> bool:
+        started = self.loop.time()
         try:
             self.provider = self.app.provider_factory(self.profile.vendor, self.profile.model)
             external_specs = self.app.tools.specs if self.app.tools is not None else ()
+            allowed = self.profile.options.get("tools")
+            if allowed is not None:
+                external_specs = tuple(spec for spec in external_specs if spec.name in allowed)
             allow_controls = self.app.enable_call_controls and self.profile.options.get("call_controls", True) is True
             builtin_specs = tuple(
-                ToolSpec(name, description, _EMPTY_INPUT.copy())
+                ToolSpec(name, description, (_SUMMARY_INPUT if self.app.summary_enabled else _EMPTY_INPUT).copy())
                 for name, description in _CALL_CONTROLS.items()
             ) if allow_controls else ()
             names = tuple(spec.name for spec in (*external_specs, *builtin_specs))
@@ -431,6 +450,8 @@ class _Session:
                 return await self._race_provider_start()
         except (TimeoutError, ProviderError, ValueError):
             raise _SessionFailure("provider_start_failed") from None
+        finally:
+            self.provider_start_ms = round((self.loop.time() - started) * 1000)
 
     async def _race_provider_start(self) -> bool:
         assert self.provider is not None
@@ -530,8 +551,11 @@ class _Session:
         assert self.provider is not None
         while True:
             audio = await self.input_queue.get()
-            async with asyncio.timeout(self.limits.operation_seconds):
-                await self.provider.send_audio(audio)
+            try:
+                async with asyncio.timeout(self.limits.operation_seconds):
+                    await self.provider.send_audio(audio)
+            except (ProviderError, TimeoutError):
+                raise _SessionFailure("provider_audio_send_failed") from None
 
     async def _send_playback(self) -> None:
         while True:
@@ -546,6 +570,8 @@ class _Session:
                     if generation == self.playback_generation:
                         self.playback.mark_sent(frame)
                     self.last_send_at = self.loop.time()
+                    if self.first_audio_ms is None:
+                        self.first_audio_ms = round((self.last_send_at - self.started) * 1000)
                     self.app.metrics["audio_out_bytes"] += len(frame)
             finally:
                 self.inflight_playback = False
@@ -560,6 +586,7 @@ class _Session:
         self.playback_generation += 1
         played = self.playback.clear()
         if emit and (played or self.playback_started):
+            self.barge_ins += 1
             await self._send("event", {"entities": [{"type": "barge_in", "data": {}}]})
         if self.provider is not None:
             async with asyncio.timeout(self.limits.operation_seconds):
@@ -600,15 +627,25 @@ class _Session:
             raise _SessionFailure("invalid_tool_call")
         self.calls.add(call.call_id)
         if call.name in _CALL_CONTROLS:
-            if call.arguments:
+            if call.arguments.keys() - ({"summary"} if self.app.summary_enabled else set()):
                 raise _SessionFailure("invalid_tool_arguments")
-            return _Terminal("completed", call.name == "request_human")
+            summary = self._safe_summary(call.arguments.get("summary"))
+            if self.app.debug:
+                self.tool_metrics.append({"name": call.name, "elapsed_ms": 0, "outcome": "completed"})
+            return _Terminal("completed", call.name == "request_human", summary)
         assert self.app.tools is not None
+        started = self.loop.time()
+        outcome = "completed"
         try:
-            async with asyncio.timeout(self.limits.operation_seconds):
+            async with asyncio.timeout(self.limits.tool_seconds):
                 result = await self.app.tools.invoke(call.name, call.arguments)
         except Exception:
             result = {"error": "tool_unavailable"}
+            outcome = "unavailable"
+        finally:
+            if self.app.debug:
+                self.tool_metrics.append({"name": call.name, "elapsed_ms": round((self.loop.time() - started) * 1000),
+                                          "outcome": outcome})
         async with asyncio.timeout(self.limits.operation_seconds):
             await self.provider.tool_result(call.call_id, call.name, result)
         return None
@@ -694,7 +731,10 @@ class _Session:
                 async with asyncio.timeout(self.limits.operation_seconds):
                     await provider.close()
             except Exception:
+                self.cleanup = "failed"
                 self.app.metrics["provider_cleanup_failed"] += 1
+            else:
+                self.cleanup = "closed"
 
     async def _terminated(self) -> None:
         async with asyncio.timeout(self.limits.close_seconds):
@@ -711,7 +751,14 @@ class _Session:
             self.closed_sent = True
             await self.ws.wait_closed()
 
-    async def _output(self, escalate: bool) -> dict[str, str]:
+    @staticmethod
+    def _safe_summary(value: object) -> str | None:
+        if (isinstance(value, str) and 0 < len(value) <= 240 and value.isprintable() and "@" not in value
+            and re.search(r"\d[\d()+ .-]{5,}\d", value) is None):
+            return value.strip() or None
+        return None
+
+    async def _output(self, escalate: bool, terminal_summary: str | None) -> dict[str, str]:
         output = {
             "ESCALATION_REQUIRED": "true" if escalate else "false",
             "ESCALATION_REASON": "caller_requested_agent" if escalate else "",
@@ -721,37 +768,37 @@ class _Session:
         }
         if self.app.summary_enabled and self.provider is not None:
             output["COMPLETION_SUMMARY"] = "Escalation requested." if escalate else "Request resolved."
-            try:
-                async with asyncio.timeout(self.limits.summary_seconds):
-                    summary = await self.provider.summarize()
-                if isinstance(summary, Summary):
-                    self.app.metrics.update({
-                        f"summary_{name.lower()}": value for name, value in self._usage_counters(summary.usage).items()
-                    })
-                    if (isinstance(summary.text, str) and 0 < len(summary.text) <= 240
-                        and summary.text.isprintable() and "@" not in summary.text
-                        and re.search(r"\d[\d()+ .-]{5,}\d", summary.text) is None):
-                        output["CONVERSATION_SUMMARY"] = summary.text
-                    else:
-                        self.app.metrics["summary_unavailable"] += 1
-                else:
+            if terminal_summary is None:
+                try:
+                    async with asyncio.timeout(self.limits.summary_seconds):
+                        summary = await self.provider.summarize()
+                    if isinstance(summary, Summary):
+                        self.app.metrics.update({
+                            f"summary_{name.lower()}": value for name, value in self._usage_counters(summary.usage).items()
+                        })
+                        terminal_summary = self._safe_summary(summary.text)
+                except (TimeoutError, ProviderError):
+                    pass
+                if terminal_summary is None:
                     self.app.metrics["summary_unavailable"] += 1
-            except (TimeoutError, ProviderError):
-                self.app.metrics["summary_unavailable"] += 1
+            if terminal_summary is not None:
+                output["CONVERSATION_SUMMARY"] = terminal_summary
         if self.app.include_usage:
             output.update({name: format(value, ".6f").rstrip("0").rstrip(".") for name, value in self.usage.items()})
         return output
 
     async def run(self) -> None:
         code = "transport_closed"
+        escalated = None
         try:
             try:
                 if await self._open():
                     result = await self._active()
                     code = result.code
                     if result.completed is not None:
+                        escalated = result.completed
                         await self._send("disconnect", {
-                            "reason": "completed", "outputVariables": await self._output(result.completed),
+                            "reason": "completed", "outputVariables": await self._output(result.completed, result.summary),
                         })
                 else:
                     code = "client_closed"
@@ -777,4 +824,15 @@ class _Session:
                 self.app.metrics[code] += 1
                 if self.closed_sent:
                     self.app.metrics["close_exchange_completed"] += 1
-                _LOG.info("session_finished code=%s elapsed_ms=%d", code, (self.loop.time() - self.started) * 1000)
+                elapsed = round((self.loop.time() - self.started) * 1000)
+                if self.app.debug:
+                    _LOG.info(json.dumps({
+                        "event": "session_finished", "code": code, "elapsed_ms": elapsed,
+                        "profile": self.profile.options.get("profile_name"), "vendor": self.profile.vendor,
+                        "model": self.profile.model, "voice": self.profile.voice, "provider_cleanup": self.cleanup,
+                        "provider_start_ms": self.provider_start_ms, "time_to_first_audio_ms": self.first_audio_ms,
+                        "barge_ins": self.barge_ins, "escalated": escalated, "tools": self.tool_metrics,
+                        "usage": self._usage_counters(self.usage), "close_exchange_complete": self.closed_sent,
+                    }))
+                else:
+                    _LOG.info("session_finished code=%s elapsed_ms=%d", code, elapsed)

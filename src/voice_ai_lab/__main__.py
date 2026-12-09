@@ -4,17 +4,37 @@ import argparse
 import asyncio
 import json
 import logging
+import re
 import signal
+from functools import partial
 from pathlib import Path
 
-from .configuration import load_config, resolve_inputs
+from .configuration import RuntimeConfig, load_config, resolve_session_inputs
+
+
+def checked_config(path: Path) -> RuntimeConfig:
+    try:
+        settings = load_config(path)
+    except (OSError, ValueError) as error:
+        code = str(error)
+        if not re.fullmatch(r"[a-z][a-z0-9_]{2,63}", code):
+            code = "invalid_configuration_file"
+        logging.error(json.dumps({"event": "configuration_invalid", "reason": code}))
+        raise
+    logging.info(json.dumps({
+        "event": "configuration_valid", "mode": settings.mode,
+        "default_profile": settings.default_profile or None,
+        "available_profiles": sorted(settings.profiles.keys() - settings.unavailable_profiles),
+        "unavailable_profiles": sorted(settings.unavailable_profiles),
+    }))
+    return settings
 
 
 async def serve(args: argparse.Namespace) -> None:
     from .audiohook import AudioHookServer, SessionLimits
     from .security import IngressConfig
 
-    settings = load_config(args.config)
+    settings = checked_config(args.config)
     if settings.mode != "local_fake" and not args.enable_external:
         raise ValueError("external_mode_requires_explicit_enable")
     if settings.mode == "local_fake" and args.bind not in {"127.0.0.1", "::1"} and not args.container_local:
@@ -25,12 +45,23 @@ async def serve(args: argparse.Namespace) -> None:
         def factory(vendor: str, model: str) -> LocalFakeProvider:
             return LocalFakeProvider()
     else:
-        from .providers import create_provider as factory
+        from .providers import create_provider
+
+        factory = partial(create_provider, configured=bool(settings.profiles))
     registry = None
     if any(item.get("enabled") for item in settings.tools.values()):
-        from .integrations import build_registry
+        from .integrations import ToolError, build_registry
 
-        registry = await build_registry(settings.tools)
+        try:
+            registry = await build_registry(settings.tools)
+        except ToolError as error:
+            logging.error(json.dumps({"event": "tool_registry_unavailable", "reason": error.code}))
+            raise
+    registered_tools = {item.name for item in registry.specs} if registry is not None else set()
+    if any(set(profile.options["tools"]) - registered_tools for name, profile in settings.profiles.items()
+           if name not in settings.unavailable_profiles):
+        logging.error('{"event":"configuration_invalid","reason":"profile_tool_not_registered"}')
+        raise ValueError("profile_tool_not_registered")
     ingress = IngressConfig(
         settings.authority, settings.organization_id, settings.api_key, settings.signing_secret,
         settings.route_profiles, settings.probe_paths,
@@ -39,8 +70,8 @@ async def serve(args: argparse.Namespace) -> None:
     bridge = AudioHookServer(
         ingress, factory, tools=registry,
         limits=SessionLimits(max_session_seconds=settings.max_session_seconds),
-        input_resolver=resolve_inputs, enable_call_controls=settings.allow_call_controls,
-        summary_enabled=settings.summaries_enabled, include_usage=settings.usage_enabled,
+        input_resolver=partial(resolve_session_inputs, settings), enable_call_controls=settings.allow_call_controls,
+        summary_enabled=settings.summaries_enabled, include_usage=settings.usage_enabled, debug=settings.debug,
     )
     stopped = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -73,8 +104,7 @@ def main() -> int:
         logging.getLogger(logger).setLevel(logging.CRITICAL)
     try:
         if args.check_config:
-            settings = load_config(args.config)
-            logging.info(json.dumps({"event": "configuration_valid", "mode": settings.mode}))
+            checked_config(args.config)
         else:
             asyncio.run(serve(args))
     except KeyboardInterrupt:

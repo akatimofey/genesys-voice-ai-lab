@@ -9,7 +9,7 @@ The lab connects Genesys Cloud CX Audio Connector to real-time speech providers 
 ## Features and providers
 
 - The AudioHook engine handles signed WebSocket admission, activation probes, PCMU at 8 kHz, bidirectional streaming, pause and resume, barge-in, and session teardown.
-- The adapter layer includes OpenAI Realtime, OpenAI GPT-Live, ElevenLabs Realtime, Google Gemini Live, and xAI Grok Voice. Tool calling, interruption, audio formats, and usage reporting vary by adapter. The GPT-Live primary connection currently exposes audio and measured voice seconds without the lab's function catalog.
+- One image contains OpenAI Realtime, ElevenLabs Realtime, OpenAI GPT-Live, Google Gemini Live, xAI Grok Voice and Phonic AI. Architect selects a named profile for each signed call. [Provider capabilities](../PROVIDER_CAPABILITIES.md)
 - OpenAI Realtime is the first DEV candidate. Data Actions, MCP, and summaries are disabled in that profile. The multi-provider profile may enable approved tools and eligible summaries separately. [Tool integrations](../TOOL_INTEGRATIONS.md)
 
 ## Architecture
@@ -22,7 +22,7 @@ Use Python 3.12 and uv. PowerShell 7 runs the synthetic fixture generator on Win
 
 ~~~powershell
 uv sync --locked
-./scripts/New-LocalFixture.ps1
+./scripts/New-LocalFixture.ps1 -Unified
 $env:PYTHONPATH = 'src'
 ./.venv/Scripts/python -m voice_ai_lab --config .tools/local-smoke/host.toml
 ~~~
@@ -31,7 +31,7 @@ On Linux, use PowerShell 7 to create the fixture and the shell to start the serv
 
 ~~~bash
 uv sync --locked
-pwsh -NoProfile -File ./scripts/New-LocalFixture.ps1
+pwsh -NoProfile -File ./scripts/New-LocalFixture.ps1 -Unified
 PYTHONPATH=src uv run --locked python -m voice_ai_lab --config .tools/local-smoke/host.toml
 ~~~
 
@@ -39,7 +39,7 @@ The generator creates random synthetic signing material and writes separate host
 
 ## Configuration
 
-Copy the example for the intended environment into an operator-owned directory. Start with [LOCAL configuration](../../config/local.example.toml) or [OpenAI DEV configuration](../../config/openai-dev.example.toml). Set the approved authority, organization ID, exact route, locale, and provider profile. Leave real keys in approved storage and point the configuration at read-only secret files. In LOCAL, use only the generated synthetic fixture. To check file configuration, add `--check-config` to the host start command. Connectivity, signed requests, and provider access have separate checks.
+Start with the [six-profile LOCAL example](../../config/unified-local.example.toml) or [six-profile DEV example](../../config/multi-provider.example.toml). Set the approved authority, organization ID and route, keep credentials in mounted read-only files, and add keys only for the profiles in the approved test. Use --check-config to inspect syntax and availability. Architect selects AI_PROFILE or an exact configured model and voice. See the [handoff](../ARCHITECT_QUICKSTART.md) for variable names and examples.
 
 ## Docker deployment
 
@@ -53,13 +53,13 @@ On PowerShell, set `$env:LAB_STATE_DIR = (Resolve-Path .tools/local-smoke).Path`
 
 ~~~powershell
 docker compose exec -T bridge python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=2).status)"
-Get-Content -Raw scripts/synthetic_smoke.py | docker compose exec -T bridge python - --config /etc/voice-ai-lab/active.toml
+Get-Content -Raw scripts/synthetic_smoke.py | docker compose exec -T bridge python - --config /etc/voice-ai-lab/active.toml --all-profiles
 ~~~
 
 On Linux, use the same health command and run the smoke script with shell redirection.
 
 ~~~bash
-docker compose exec -T bridge python - --config /etc/voice-ai-lab/active.toml < scripts/synthetic_smoke.py
+docker compose exec -T bridge python - --config /etc/voice-ai-lab/active.toml --all-profiles < scripts/synthetic_smoke.py
 ~~~
 
 Use the DEV override only after the owner approves network access, provider spend, DEV credentials and organization, and the test window. Point `LAB_STATE_DIR` at the approved DEV directory first.
@@ -72,13 +72,15 @@ The DEV deployment plan places authorized WSS/TLS ingress in front of the loopba
 
 ## Architect integration
 
-The Architect engineer owns the flow and test routing. For an approved DEV integration, configure Base Connection URI `wss://<dev-hostname>/audiohook` and a Connector ID matching the configured route suffix, such as `lab-openai`. Confirm activation and call paths in the tenant before publishing. Use the signed flow with synthetic content and map `ESCALATION_REQUIRED` and `ESCALATION_REASON` as String outputs. Treat `"true"` as the approved handoff branch and `"false"` as normal completion. Handle missing output and connector failure with the approved fallback. Map `CONVERSATION_DURATION` only for diagnostics, since it reports received audio seconds. [Architect contract](../ARCHITECT_CONTRACT.md) · [Genesys Call Audio Connector](https://help.genesys.cloud/articles/call-audio-connector-action/)
+The Architect engineer owns the flow and test routing. For an approved DEV integration, configure Base Connection URI `wss://<dev-hostname>/audiohook` and a Connector ID matching the configured route suffix, such as `lab-voice`. Confirm activation and call paths in the tenant before publishing. Use the signed flow with synthetic content and map `ESCALATION_REQUIRED` and `ESCALATION_REASON` as String outputs. Treat `"true"` as the approved handoff branch and `"false"` as normal completion. Handle missing output and connector failure with the approved fallback. Map `CONVERSATION_DURATION` only for diagnostics, since it reports received audio seconds. [Architect contract](../ARCHITECT_QUICKSTART.md) · [Genesys Call Audio Connector](https://help.genesys.cloud/articles/call-audio-connector-action/)
 
 ## Security
 
 Use synthetic media and values. The service verifies the signed organization and session, timestamps, and nonce before provider allocation. Keep the Audio Connector credentials separate from provider and Data Action credentials. Leave external tools and extra model requests disabled for the first call. Use bounded, content-free telemetry and protect operator logs and secret files. [Security audit](../SECURITY_AUDIT.md)
 
 ## Troubleshooting
+
+For an unavailable profile, check startup's unavailable_profiles list and compare the selected AI_PROFILE and the intended credential mount. Enable debug = true for content-free timing and outcomes in a synthetic test.
 
 | Symptom | Check |
 | --- | --- |
@@ -89,4 +91,4 @@ Use synthetic media and values. The service verifies the signed organization and
 
 ## Limitations
 
-This is a lab alpha candidate. LOCAL tests use synthesized media, mock peers, and a loopback MCP server. Real tenant activation and speech interoperability, published ingress, provider account entitlements, and container runtime qualification require their own evidence. Some provider features have no compatible transport or usage field, and unavailable usage is omitted from output. Public distribution requires the owner's provenance approval and license choice.
+This synthetic lab alpha is qualified locally. Live tenant activation, public WSS, provider account entitlement, model behavior and billing require an owner run. [DEV comparison](../LIVE_COMPARISON.md) · [Known Lab Limitations](../RELEASE_NOTES.md#known-lab-limitations)

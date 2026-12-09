@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 from ..contracts import Audio, ProviderConfig, ProviderError, SpeechStarted, Summary, ToolCall, ToolSpec, TurnDone, Usage
+from . import provider_family
 from ._transport import (
     MAX_TOOL_BYTES,
     SocketProvider,
@@ -42,7 +43,7 @@ def require_paired_format(session: object, expected_input: dict = PCMU, expected
 
 
 class OpenAIRealtimeProvider(SocketProvider):
-    models = SUPPORTED_MODELS
+    family = "openai_realtime"
     audio_events = _AUDIO_EVENTS
     turn_modes = frozenset({"server_vad", "semantic_vad"})
     _bytes_per_ms = 8
@@ -58,7 +59,7 @@ class OpenAIRealtimeProvider(SocketProvider):
         self._summary_requested = False
 
     def _session(self, config: ProviderConfig, tools: tuple[ToolSpec, ...]) -> dict:
-        if config.model not in self.models or config.turn_detection not in self.turn_modes:
+        if provider_family(config.vendor, config.model) != self.family or config.turn_detection not in self.turn_modes:
             raise ProviderError("provider_configuration")
         self._tools = frozenset(tool.name for tool in tools)
         session = {
@@ -79,6 +80,7 @@ class OpenAIRealtimeProvider(SocketProvider):
             "tools": function_tools(tools),
             "tool_choice": "auto" if tools else "none",
         }
+        session["audio"]["input"]["turn_detection"].update(config.options.get("vad", {}))
         if config.max_output_tokens is not None:
             session["max_output_tokens"] = config.max_output_tokens
         return session

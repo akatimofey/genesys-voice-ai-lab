@@ -93,8 +93,15 @@ def test_default_and_manual_approval_make_no_requests():
     asyncio.run(verify())
 
 
-def test_data_action_auth_contract_cache_and_projection():
+@pytest.mark.parametrize("file_credentials", (False, True))
+def test_data_action_auth_contract_cache_and_projection(tmp_path, file_credentials):
     requests = []
+    settings = deepcopy(DATA)
+    if file_credentials:
+        for field in ("client_id", "client_secret"):
+            path = tmp_path / field
+            path.write_text(ENV[settings["data_actions"].pop(f"{field}_env")], encoding="ascii")
+            settings["data_actions"][f"{field}_file"] = str(path)
 
     def handle(request):
         requests.append(request)
@@ -113,7 +120,7 @@ def test_data_action_auth_contract_cache_and_projection():
         return httpx.Response(200, json={"status": "available", "private": "fixture-hidden"})
 
     async def verify():
-        registry = await build_registry(DATA, environ=ENV, transport=httpx.MockTransport(handle))
+        registry = await build_registry(settings, environ={} if file_credentials else ENV, transport=httpx.MockTransport(handle))
         assert [spec.name for spec in registry.specs] == ["find_record"]
         with pytest.raises(ToolError, match="invalid_tool_arguments"):
             await registry.invoke("find_record", {"code": "demo", "action_id": "other"})
@@ -167,8 +174,14 @@ def test_data_action_disallows_custom_regions_and_open_input_schema():
         asyncio.run(build_registry(config, environ=ENV))
 
 
-def test_mcp_current_pagination_pinned_transport_headers_and_projection():
+@pytest.mark.parametrize("file_credentials", (False, True))
+def test_mcp_current_pagination_pinned_transport_headers_and_projection(tmp_path, file_credentials):
     settings = deepcopy(MCP)
+    if file_credentials:
+        server = settings["mcp"]["servers"][0]
+        path = tmp_path / "mcp-token"
+        path.write_text(ENV[server.pop("token_env")], encoding="ascii")
+        server["token_file"] = str(path)
     parameters = settings["mcp"]["servers"][0]["tools"][0]["parameters"]
     parameters["properties"]["code"]["x-mcp-header"] = "Fixture"
     seen = []
@@ -205,7 +218,7 @@ def test_mcp_current_pagination_pinned_transport_headers_and_projection():
         })
 
     async def verify():
-        registry = await build_registry(settings, environ=ENV, transport=httpx.MockTransport(handle))
+        registry = await build_registry(settings, environ={} if file_credentials else ENV, transport=httpx.MockTransport(handle))
         spec, = registry.specs
         assert spec.description == BASE_TOOL["description"]
         assert "x-mcp-header" not in spec.parameters["properties"]["code"]

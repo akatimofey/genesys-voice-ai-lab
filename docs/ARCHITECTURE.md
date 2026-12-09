@@ -1,6 +1,22 @@
 # Architecture
 
-Audit snapshot [87f3a3f64d4b7dc8b4572796afab275c4cb8550d](https://github.com/DOAGenesys/Speech_to_Speech_agents-AudioConnector/tree/87f3a3f64d4b7dc8b4572796afab275c4cb8550d), reviewed 2026-12-09. Upstream behavior below is a static trace. The lab design is a separate proposal.
+## Unified lab implementation
+
+```mermaid
+flowchart LR
+  G[Genesys Sandbox] -->|Signed AudioHook v2, PCMU| B[Single Compose bridge]
+  C[Active TOML and secret files] --> B
+  B -->|Exact profile per call| P[One of six provider adapters]
+  P -->|Approved functions| B
+  B -. optional .-> T[Data Actions and MCP registry]
+  B -->|String outcomes| A[Architect routing]
+```
+
+One worker owns the listener and one adapter instance owns each call. The activation probe negotiates PCMU before any provider allocation. The signed call route resolves the selected profile, locale, credential and tool grants before opening a provider connection. Adapter transport and pacing preserve PCMU at the Genesys boundary. Readable configuration and secret files are mounted from the operator's runtime directory. [Architect handoff](ARCHITECT_QUICKSTART.md) · [Provider capabilities](PROVIDER_CAPABILITIES.md)
+
+## Stage 00 upstream audit snapshot
+
+The following static trace and design context were recorded against upstream [87f3a3f64d4b7dc8b4572796afab275c4cb8550d](https://github.com/DOAGenesys/Speech_to_Speech_agents-AudioConnector/tree/87f3a3f64d4b7dc8b4572796afab275c4cb8550d), reviewed 2026-12-09.
 
 ## Upstream component map
 

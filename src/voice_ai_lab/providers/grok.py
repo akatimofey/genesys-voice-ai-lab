@@ -4,6 +4,7 @@ import re
 from urllib.parse import urlencode
 
 from ..contracts import ProviderConfig, ProviderError, ToolCall, ToolSpec
+from . import provider_family
 from ._transport import auth_header, voice_instructions
 from .openai_realtime import PCMU, OpenAIRealtimeProvider, function_tools, require_paired_format
 
@@ -24,7 +25,7 @@ def validate_web_search_domains(value: object) -> list[str]:
 
 
 class GrokVoiceProvider(OpenAIRealtimeProvider):
-    models = SUPPORTED_MODELS
+    family = "grok"
     audio_events = frozenset({"response.output_audio.delta", "response.audio.delta"})
 
     def __init__(self, **transport_options) -> None:
@@ -32,7 +33,7 @@ class GrokVoiceProvider(OpenAIRealtimeProvider):
         self._tool_events: list[dict] = []
 
     async def _initialize(self, config: ProviderConfig, tools: tuple[ToolSpec, ...]) -> None:
-        if config.model not in self.models or config.turn_detection != "server_vad":
+        if provider_family(config.vendor, config.model) != self.family or config.turn_detection != "server_vad":
             raise ProviderError("provider_configuration")
         query = {"model": config.model}
         if "grok_reasoning_effort" in config.options:
