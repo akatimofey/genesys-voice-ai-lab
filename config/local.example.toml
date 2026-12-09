@@ -1,0 +1,20 @@
+[deployment]
+mode = "local_fake"
+call_controls = true
+usage = true
+max_session_seconds = 30
+
+[genesys]
+authority = "127.0.0.1:8080"
+organization_id = "10000000-0000-4000-8000-000000000001" # Synthetic fixture only.
+api_key_file = "/run/secrets/genesys-api-key"
+signing_secret_file = "/run/secrets/genesys-signing-secret"
+route = "/audiohook/lab-openai"
+probe_on_base = true
+
+[provider]
+vendor = "openai"
+model = "gpt-realtime-2.1"
+voice = "marin"
+language = "en-US"
+turn_detection = "server_vad"

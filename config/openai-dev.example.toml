@@ -1,0 +1,30 @@
+[deployment]
+mode = "openai_dev"
+call_controls = true
+summaries = false
+usage = true
+max_session_seconds = 60
+
+[genesys]
+authority = "voice-dev.example.invalid"
+organization_id = "REPLACE_WITH_APPROVED_DEV_UUID"
+api_key_file = "/run/secrets/genesys-api-key"
+signing_secret_file = "/run/secrets/genesys-signing-secret"
+route = "/audiohook/lab-openai"
+probe_on_base = true
+
+[provider]
+vendor = "openai"
+model = "gpt-realtime-2.1"
+voice = "marin"
+language = "en-US"
+api_key_file = "/run/secrets/openai-api-key"
+turn_detection = "server_vad"
+max_output_tokens = 128
+instructions = "Use short English answers about this synthetic voice lab. When asked to finish, call complete_call. When asked for a human, call request_human."
+
+[data_actions]
+enabled = false
+
+[mcp]
+enabled = false

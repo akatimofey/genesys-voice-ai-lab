@@ -1,0 +1,29 @@
+# Select one allowed provider profile per worker. External use requires explicit authorization.
+[deployment]
+mode = "multi_provider"
+call_controls = false
+summaries = false
+usage = true
+max_session_seconds = 60
+
+[genesys]
+authority = "voice-dev.example.invalid"
+organization_id = "REPLACE_WITH_APPROVED_DEV_UUID"
+api_key_file = "/run/secrets/genesys-api-key"
+signing_secret_file = "/run/secrets/genesys-signing-secret"
+route = "/audiohook/lab-voice"
+probe_on_base = true
+
+[provider]
+vendor = "gemini"
+model = "gemini-4-live"
+voice = "Kore"
+language = "en-US"
+api_key_file = "/run/secrets/provider-api-key"
+turn_detection = "native"
+
+[data_actions]
+enabled = false
+
+[mcp]
+enabled = false
